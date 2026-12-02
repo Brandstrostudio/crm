@@ -1,0 +1,101 @@
+import { createClient } from '@supabase/supabase-js';
+
+const cfg = () => window.BRANDSTRO || {};
+let sb = null;
+export const configured = () => /^https?:\/\//.test(cfg().SUPABASE_URL || '') && !!cfg().SUPABASE_ANON_KEY && !/PASTE_/.test(cfg().SUPABASE_ANON_KEY);
+const client = () => sb || (sb = createClient(cfg().SUPABASE_URL, cfg().SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } }));
+const emailFor = u => `${String(u).trim().toLowerCase().replace(/[^a-z0-9._-]/g, '')}@${cfg().LOGIN_DOMAIN || 'brandstro.team'}`;
+const unwrap = ({ data, error }) => { if (error) throw new Error(friendly(error.message)); return data; };
+function friendly(m) {
+  m = String(m || '');
+  if (/Invalid login credentials/i.test(m)) return 'Wrong username or password';
+  if (/JWT|expired/i.test(m)) return 'Your session ended. Please log in again.';
+  if (/Failed to fetch|NetworkError|Load failed/i.test(m)) return 'No internet. Please try again.';
+  return m.replace(/^.*?(Only the|Not allowed|Balance|Client|Service|Total|Advance|Amount|Unknown|Enter|Note|Over)/, '$1');
+}
+
+export async function currentProfile() {
+  const { data: { session } } = await client().auth.getSession();
+  if (!session) return null;
+  const { data, error } = await client().from('profiles').select('*').eq('id', session.user.id).maybeSingle();
+  if (error) throw new Error(friendly(error.message));
+  return data && data.active ? data : { id: session.user.id, none: true };
+}
+export async function signIn(username, password) {
+  unwrap(await client().auth.signInWithPassword({ email: emailFor(username), password }));
+  return currentProfile();
+}
+export const signOut = () => client().auth.signOut();
+
+// Everything a role may see comes back already filtered by the database rules.
+export async function loadAll(role) {
+  const c = client(), money = role === 'owner' || role === 'crm', leadsOk = money || role === 'sales';
+  const get = async (q) => unwrap(await q);
+  const [stages, profiles, projects, feedback] = await Promise.all([
+    get(c.from('stages').select('*').order('pos')),
+    get(c.from('profiles').select('*').order('name')),
+    role === 'sales' ? [] : get(c.from('projects').select('*').order('created_at', { ascending: false }).limit(2000)),
+    role === 'sales' ? [] : get(c.from('feedback').select('project_id,kind').limit(20000))
+  ]);
+  const since = new Date(Date.now() - 30 * 86400000 + 19800000).toISOString().slice(0, 10), work = !['sales', 'hr'].includes(role);
+  const [reports, briefs, discovery] = await Promise.all([
+    work ? get(c.from('work_reports').select('*').gte('day', since).order('day', { ascending: false }).limit(3000)) : [],
+    work ? get(c.from('project_log').select('*').eq('type', 'BRIEF').order('at', { ascending: false }).limit(60)) : [],
+    work ? get(c.from('discovery').select('*').limit(3000)) : []
+  ]);
+  const [totals, payments, leads] = await Promise.all([
+    money ? get(c.from('project_money').select('*').limit(5000)) : [],
+    money ? get(c.from('payments').select('project_id,amount,at,kind').limit(20000)) : [],
+    leadsOk ? get(c.from('leads').select('*').order('received_at', { ascending: false }).limit(1500)) : []
+  ]);
+  return { stages, profiles, projects, feedback, totals, payments, leads, reports: reports.map(r => ({ ...r, day: String(r.day).slice(0, 10) })), briefs, discovery };
+}
+export async function loadProjectDetail(id, money) {
+  const c = client();
+  const [log, feedback, payments] = await Promise.all([
+    unwrap(await c.from('project_log').select('*').eq('project_id', id).order('at', { ascending: false }).limit(200)),
+    unwrap(await c.from('feedback').select('*').eq('project_id', id).order('at', { ascending: false })),
+    money ? unwrap(await c.from('payments').select('*').eq('project_id', id).order('at', { ascending: false })) : []
+  ]);
+  return { log, feedback, payments };
+}
+export async function loadLeadEvents(id) {
+  return unwrap(await client().from('lead_events').select('*').eq('lead_id', id).order('at', { ascending: false }).limit(100));
+}
+
+const rpc = async (fn, args) => unwrap(await client().rpc(fn, args));
+export const createProject = a => rpc('create_project', { p_client: a.client, p_phone: a.phone || '', p_brand: a.brand || '', p_service: a.service, p_total: a.total, p_advance: a.advance, p_start: a.start, p_designer: a.designer || null, p_lead: a.lead || null, p_instagram: a.instagram || '', p_source_lead: a.sourceLead || null });
+export const moveStage = (id, stage, note, override) => rpc('move_stage', { pid: id, p_stage: stage, p_note: note || '', p_override: !!override });
+export const addPayment = (id, amount, kind, note) => rpc('add_payment', { pid: id, p_amount: amount, p_kind: kind || 'payment', p_note: note || '' });
+export const addFeedback = (id, kind, note) => rpc('add_feedback', { pid: id, p_kind: kind, p_note: note || '' });
+export const addNote = (id, note) => rpc('add_note', { pid: id, p_note: note });
+export const logMessage = (id, note) => rpc('log_message', { pid: id, p_note: note || 'WhatsApp opened' });
+export const editProject = (id, a) => rpc('edit_project', { pid: id, p_designer: a.designer || null, p_lead: a.lead || null, p_start: a.start || null, p_drive: a.drive ?? null, p_notes: a.notes ?? null });
+export const assignDesigner = (id, a) => rpc('assign_designer', { pid: id, p_designer: a.designer || null, p_lead: a.lead || null, p_note: a.note || '' });
+export const addWorkReport = (id, status, note) => rpc('add_work_report', { pid: id, p_status: status, p_note: note });
+export const addBrief = (id, note) => rpc('add_brief', { pid: id, p_note: note });
+export const leadEvent = (id, type, note) => rpc('lead_event', { p_lead: id, p_type: type, p_note: note || '' });
+export const setLeadStatus = (id, status, amount, followUp, advance) => rpc('set_lead_status', { p_lead: id, p_status: status, p_amount: amount || 0, p_follow_up: followUp || null, p_advance: advance || 0 });
+export const meetingDone = (id, note) => rpc('meeting_done', { pid: id, p_note: note || '' });
+export const createQuote = a => rpc('create_quote', { p_client: a.client, p_phone: a.phone || '', p_brand: a.brand || '', p_business: a.business || '', p_items: a.items.map(i => ({ desc: i.desc, detail: i.detail || '', qty: Number(i.qty), rate: Number(i.rate) })), p_discount: Number(a.discount) || 0, p_notes: a.notes || '', p_lead: a.lead || null });
+export async function loadQuoteBase() {
+  const c = client(), get = async q => unwrap(await q);
+  const [prices, settings, quotes] = await Promise.all([
+    get(c.from('price_list').select('*').order('pos')), get(c.from('quote_settings').select('*')),
+    get(c.from('quotes').select('*').order('created_at', { ascending: false }).limit(300))]);
+  return { prices: prices.filter(p => p.active), settings: Object.fromEntries(settings.map(x => [x.key, x.value])), quotes };
+}
+export const saveDiscovery = (id, a) => rpc('save_discovery', { pid: id, p_meet: a.meet || '', p_answers: a.answers || {}, p_reactions: a.reactions || [], p_decision: a.decision || '' });
+export const discoveryStatus = (id, status) => rpc('discovery_status', { pid: id, p_status: status });
+export const addClosedDeal = a => rpc('add_closed_deal', { p_name: a.name || '', p_phone: a.phone || '', p_brand: a.brand || '', p_service: a.service || '', p_source: a.source || 'Other', p_amount: a.amount, p_advance: a.advance || 0, p_note: a.note || '', p_by: a.by || null });
+export const salesSummary = (from, to) => rpc('sales_summary', { p_from: from, p_to: to });
+
+// Owner adds a person: create the login with a throw-away client (so the Owner stays signed in), then register the profile.
+export async function addTeamMember({ username, password, name, role, team }) {
+  const temp = createClient(cfg().SUPABASE_URL, cfg().SUPABASE_ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+  const { data, error } = await temp.auth.signUp({ email: emailFor(username), password });
+  if (error) throw new Error(/already/i.test(error.message) ? 'That username is already taken' : friendly(error.message));
+  if (!data.user) throw new Error('Could not create the login');
+  await rpc('register_profile', { p_id: data.user.id, p_username: username, p_name: name, p_role: role, p_team: team || '' });
+}
+export const setActive = (id, active) => rpc('set_profile_active', { p_id: id, p_active: active });

@@ -1,0 +1,319 @@
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import * as api from './api.js';
+import * as L from './logic.js';
+import { Sheet, Toast, Icon, Field, useWide } from './ui.jsx';
+import { ProjectSheet, AddProjectSheet, LeadSheet, ClosedDealSheet } from './sheets.jsx';
+import { Dashboard, TeamView, SalesView } from './views.jsx';
+import { AssignView, MyDay, isActive } from './team.jsx';
+import { QuotesView } from './quotes.jsx';
+import { DiscoveryView, DiscoveryList, DiscDoneSheet } from './discovery.jsx';
+
+const PAGE = {
+  home: ['Overview', 'How Brandstro is doing today.'],
+  projects: ['Projects', 'Every client project, its stage and deadline, in one place.'],
+  leads: ['Leads', 'New enquiries from Instagram. Call the newest first.'],
+  sales: ['My sales', 'Deals you have won.'],
+  discovery: ['New discovery calls', 'New clients waiting for their discovery call.'],
+  quotes: ['Quotations', 'Type what the client wants. The quotation builds itself.'],
+  assign: ['Assign & track', 'Give each project a designer and see who is working on what.'],
+  today: ['My day', 'Your projects and today\'s work report.'],
+  team: ['Team', 'Everyone who can log in, and what they can see.'],
+  hr: ['Team', 'Attendance and leave.']
+};
+const initials = s => (String(s || '?').trim().split(/\s+/).slice(0, 2).map(w => Array.from(w)[0] || '').join('') || '?').toUpperCase().normalize('NFKC');
+
+// ------------------------------------------------------------------ login
+function Login({ onDone }) {
+  const [u, setU] = useState(''), [p, setP] = useState(''), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
+  const go = async e => {
+    e.preventDefault(); setBusy(true); setErr('');
+    try { onDone(await api.signIn(u, p)); } catch (x) { setErr(x.message); } finally { setBusy(false); }
+  };
+  return (
+    <form className="login" onSubmit={go}>
+      <img className="biglogo" src="./logo-full.png" alt="Brandstro" />
+      <p className="muted">Sign in with your username and password</p>
+      <Field label="Username"><input type="text" autoCapitalize="none" autoComplete="username" value={u} onChange={e => setU(e.target.value)} /></Field>
+      <Field label="Password"><input type="password" autoComplete="current-password" value={p} onChange={e => setP(e.target.value)} /></Field>
+      {err && <div className="warnbox">{err}</div>}
+      <button className="btn save" disabled={busy || !u || !p}>{busy ? 'Signing in...' : 'Sign in'}</button>
+    </form>
+  );
+}
+
+// ------------------------------------------------------------------ app
+export default function App() {
+  const [profile, setProfile] = useState(undefined);   // undefined = checking, null = signed out
+  const [data, setData] = useState(null);
+  const [tab, setTab] = useState('');
+  const [sheet, setSheet] = useState(null);             // { kind, ... }
+  const [toast, setToast] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [loadErr, setLoadErr] = useState('');
+  const [qPrefill, setQPrefill] = useState(null);     // lead being quoted
+  const [disc, setDisc] = useState(null);               // project whose discovery page is open
+  const [selected, setSelected] = useState(null);       // project open in the side panel (laptop / desktop)
+  const wide = useWide(1100);
+  const say = useCallback(m => { setToast(m); clearTimeout(say.t); say.t = setTimeout(() => setToast(''), 3200); }, []);
+
+  useEffect(() => {
+    if (!api.configured()) { setProfile(null); return; }
+    api.currentProfile().then(setProfile).catch(() => setProfile(null));
+  }, []);
+
+  const role = profile && !profile.none ? profile.role : null;
+  const tabs = useMemo(() => ({
+    owner: [['home', 'Home'], ['discovery', 'Discovery'], ['projects', 'Projects'], ['leads', 'Leads'], ['quotes', 'Quotes'], ['assign', 'Assign'], ['team', 'Team']],
+    crm: [['discovery', 'Discovery'], ['projects', 'Projects'], ['leads', 'Leads']],
+    sales: [['leads', 'Leads'], ['quotes', 'Quotes'], ['sales', 'My sales']],
+    head: [['assign', 'Assign'], ['projects', 'Projects']], lead: [['assign', 'Assign'], ['projects', 'Projects']], designer: [['today', 'My day'], ['projects', 'Projects']], hr: [['hr', 'Team']]
+  }[role] || []), [role]);
+  useEffect(() => { if (role && !tabs.some(t => t[0] === tab)) setTab(tabs[0][0]); }, [role, tabs, tab]);
+
+  const reload = useCallback(async () => {
+    if (!role) return;
+    setLoading(true); setLoadErr('');
+    try { setData(await api.loadAll(role)); } catch (e) { setLoadErr(e.message); } finally { setLoading(false); }
+  }, [role]);
+  useEffect(() => { reload(); }, [reload]);
+  useEffect(() => {   // refresh when the phone comes back to the app
+    const f = () => { if (document.visibilityState === 'visible') reload(); };
+    document.addEventListener('visibilitychange', f); return () => document.removeEventListener('visibilitychange', f);
+  }, [reload]);
+
+  // run an action, show a message, refresh
+  const act = useCallback(async (fn, okMsg) => {
+    try { const r = await fn(); if (okMsg) say(typeof r === 'string' && r ? r : okMsg); await reload(); return true; }
+    catch (e) { say(e.message); return false; }
+  }, [reload, say]);
+
+  const today = L.todayIST();
+  const money = role === 'owner' || role === 'crm';
+
+  const projects = useMemo(() => {
+    if (!data) return [];
+    const tot = new Map(data.totals.map(t => [t.project_id, Number(t.total)]));
+    const paid = new Map();
+    data.payments.forEach(p => paid.set(p.project_id, (paid.get(p.project_id) || 0) + Number(p.amount)));
+    const fb = new Map();
+    data.feedback.forEach(f => { (fb.get(f.project_id) || fb.set(f.project_id, []).get(f.project_id)).push(f); });
+    const names = new Map(data.profiles.map(p => [p.id, p.name]));
+    return data.projects.map(p => {
+      const st = L.projectState(p, data.stages, today);
+      const total = tot.get(p.id) || 0, pd = paid.get(p.id) || 0;
+      return { ...p, st, total, paid: pd, balance: total - pd, rev: L.revisionStatus(p.category, fb.get(p.id) || []),
+        designerName: names.get(p.designer_id) || '', leadName: names.get(p.lead_id) || '' };
+    });
+  }, [data, today]);
+
+  if (profile === undefined) return <div id="load">Loading...</div>;
+  if (!api.configured()) return <div className="login"><img className="biglogo" src="./logo-full.png" alt="Brandstro" /><h1>Setup needed</h1><p className="muted">Open config.js and paste your Supabase URL and key.</p></div>;
+  if (!profile) return <Login onDone={p => { setData(null); setProfile(p); }} />;
+  if (profile.none) return <div className="login"><img className="biglogo" src="./logo-full.png" alt="Brandstro" /><h1>Almost there</h1><p className="muted">Your login works, but your role is not set yet. Ask the owner to add you.</p><button className="btn ghost" onClick={async () => { await api.signOut(); setProfile(null); }}>Sign out</button></div>;
+
+  const openSheet = s => {
+    if (s && s.kind === 'project' && wide) { setSelected(s.id); setTab('projects'); window.scrollTo({ top: 0 }); return; }
+    setSheet(s);
+  };
+  const openQuote = l => { setSheet(null); setQPrefill(l); setTab('quotes'); window.scrollTo({ top: 0 }); };
+  const openDiscovery = pid => { setSheet(null); setDisc(pid); window.scrollTo({ top: 0 }); };
+  const ctx = { openDiscovery, role, profile, data, projects, today, money, act, say, reload, setSheet: openSheet, wide, selected, setSelected, openQuote, qPrefill, clearPrefill: () => setQPrefill(null) };
+  const waitingDisc = projects.filter(p => isActive(p) && !p.meeting_at).length;
+  const pg = PAGE[tab] || ['', ''];
+  const open = sheet && sheet.kind;
+  return (
+    <>
+      <header className="top">
+        <div className="brandbox"><img className="lg-full" src="./logo-full.png" alt="Brandstro" /><img className="lg-mark" src="./mark.png" alt="Brandstro" /></div>
+        {tabs.length > 1 && <nav className="nav">{tabs.map(([k, label]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => { setDisc(null); setTab(k); }}>{label}{k === 'discovery' && waitingDisc > 0 ? ` (${waitingDisc})` : ''}</button>)}</nav>}
+        <div className="tools">
+          <button className="round" aria-label="Refresh" title="Refresh" onClick={reload}><Icon n="refresh" /></button>
+          <button className="round" aria-label="Sign out" title="Sign out" onClick={async () => { await api.signOut(); setProfile(null); setData(null); setSelected(null); }}><Icon n="out" /></button>
+          <div className="me"><b>{profile.name}</b><small>{L.titleOf(role, profile.team)}</small></div>
+          <div className="avatar" aria-hidden="true">{initials(profile.name)}</div>
+        </div>
+      </header>
+      {!disc && <div className="pagehead">
+        <div><h2>{pg[0]}</h2><p>{pg[1]}</p></div>
+        {(role === 'owner' || role === 'crm') && tab === 'projects' && <button className="cta" onClick={() => setSheet({ kind: 'add' })}><Icon n="plus" /><span>Add project</span></button>}
+        {(role === 'owner' || role === 'crm') && tab === 'leads' && <button className="cta" onClick={() => setSheet({ kind: 'closed' })}><Icon n="plus" /><span>Add closed deal</span></button>}
+      </div>}
+      {loadErr && <div className="warnbox" style={{ margin: '8px 16px' }}>{loadErr}</div>}
+      {!data && !loadErr && <div id="load">Loading...</div>}
+      {data && !disc && tab === 'home' && <Dashboard {...ctx} />}
+      {data && !disc && tab === 'projects' && <ProjectsView {...ctx} />}
+      {data && !disc && tab === 'discovery' && <DiscoveryList {...ctx} />}
+      {data && !disc && tab === 'quotes' && <QuotesView {...ctx} />}
+      {data && !disc && tab === 'assign' && <AssignView {...ctx} />}
+      {data && !disc && tab === 'today' && <MyDay {...ctx} />}
+      {data && !disc && tab === 'leads' && <LeadsView {...ctx} />}
+      {data && !disc && tab === 'sales' && <SalesView {...ctx} />}
+      {data && !disc && tab === 'team' && <TeamView {...ctx} />}
+      {data && disc && <DiscoveryView {...ctx} pid={disc} onBack={() => { setDisc(null); reload(); }} />}
+      {tab === 'hr' && !disc && <div className="empty">HR tools (attendance and leave) come in a later phase.</div>}
+      {loading && data && <div className="spin" />}
+      <Sheet open={!!open} onClose={() => setSheet(null)}>
+        {open === 'project' && <ProjectSheet {...ctx} id={sheet.id} onClose={() => setSheet(null)} />}
+        {open === 'add' && <AddProjectSheet {...ctx} lead={sheet.lead} onClose={() => setSheet(null)} />}
+        {open === 'closed' && <ClosedDealSheet {...ctx} setSheet={setSheet} onClose={() => setSheet(null)} />}
+        {open === 'discdone' && <DiscDoneSheet {...ctx} id={sheet.id} onClose={() => setSheet(null)} />}
+        {open === 'lead' && <LeadSheet {...ctx} id={sheet.id} onClose={() => setSheet(null)} />}
+      </Sheet>
+      <Toast text={toast} />
+    </>
+  );
+}
+
+// ------------------------------------------------------------------ projects board
+function ProjectsView({ role, projects, money, setSheet, wide, selected, setSelected, ...ctx }) {
+  const [filter, setFilter] = useState('action');
+  const [q, setQ] = useState(''), [archive, setArchive] = useState(false);
+  const active = projects.filter(p => !['done', 'off'].includes(p.st.state));
+  const sets = {
+    action: active.filter(p => ['late', 'silent', 'due'].includes(p.st.state)),
+    late: active.filter(p => p.st.state === 'late'),
+    silent: active.filter(p => p.st.state === 'silent'),
+    pay: projects.filter(p => p.st.state !== 'off' && p.balance > 0 && (p.stage === 'payment' || p.stage === 'delivered')),
+    review: projects.filter(p => p.stage === 'delivered'),
+    meet: active.filter(p => !p.meeting_at),
+    all: active
+  };
+  const tiles = [['action', 'Needs action', 'alert'], ['late', 'Late', 'clock'], ...(money ? [['silent', 'Client silent', 'chat'], ['pay', 'Payment due', 'rupee']] : []), ['review', 'Review pending', 'star'], ...(money ? [['meet', 'Discovery due', 'phone']] : []), ['all', 'All active', 'list']];
+  const base = archive ? projects : sets[filter];
+  const ql = q.trim().toLowerCase();
+  const list = base.filter(p => !ql || `${p.client} ${p.brand} ${p.designerName} ${p.leadName} ${p.code}`.toLowerCase().includes(ql)).sort(L.compareProjects);
+  useEffect(() => { if (wide && !selected && list.length) setSelected(list[0].id); }, [wide, selected, list.length]);   // eslint-disable-line
+  const search = (
+    <div className="bar">
+      <div className="sbox"><span className="si"><Icon n="search" /></span><input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Search client, brand, designer" /></div>
+      <label><input type="checkbox" checked={archive} onChange={e => setArchive(e.target.checked)} /> Archive</label>
+    </div>
+  );
+  return (
+    <>
+      <div className="tiles">
+        {tiles.map(([k, label, ic]) => (
+          <button key={k} className={'tile' + (filter === k && !archive ? ' on' : '')} onClick={() => { setFilter(k); setArchive(false); }}>
+            <div className="ic"><Icon n={ic} /></div><b>{sets[k].length}</b><span>{label}</span>
+          </button>))}
+      </div>
+      {wide ? (
+        <div className="split">
+          <section className="panel dark">
+            <div className="phead"><h3>{archive ? 'All projects' : (tiles.find(t => t[0] === filter) || [])[1]}</h3><span className="count">{list.length}</span></div>
+            {search}
+            <div className="dlist">
+              {!list.length && <div className="empty">{archive ? 'Nothing here.' : 'Nothing needs you here. Good.'}</div>}
+              {list.slice(0, 150).map(p => <DarkItem key={p.id} p={p} money={money} on={p.id === selected} onClick={() => setSelected(p.id)} />)}
+            </div>
+          </section>
+          <section className="detailpane">
+            {selected ? <ProjectSheet key={selected} {...ctx} role={role} projects={projects} money={money} id={selected} onClose={() => setSelected(null)} /> : <div className="empty">Select a project to see its details.</div>}
+          </section>
+        </div>
+      ) : (<>
+      {search}
+      <div id="list">
+        {!list.length && <div className="empty">{archive ? 'Nothing here.' : 'Nothing needs you here. Good.'}</div>}
+        {list.slice(0, 150).map(p => <ProjectCard key={p.id} p={p} money={money} role={role} setSheet={setSheet} />)}
+        {list.length > 150 && <div className="fine">Showing the first 150. Use search to narrow down.</div>}
+      </div>
+      </>)}
+    </>
+  );
+}
+
+function DarkItem({ p, money, on, onClick }) {
+  const s = p.st, cls = ['late', 'silent'].includes(s.state) ? 'late' : s.state === 'due' ? 'due' : s.state === 'done' || s.state === 'off' ? 'old' : 'ok';
+  return (
+    <button className={'ditem' + (on ? ' on' : '')} onClick={onClick}>
+      <div className="av">{initials(p.client)}</div>
+      <div className="who"><div className="nm">{p.client}</div><div className={'st ' + cls}>{s.stageName}: {s.label}</div>{isActive(p) && !p.meeting_at && <div className="st due">Discovery pending</div>}{isActive(p) && p.meeting_at && !p.designer_id && <div className="st late">Needs a designer</div>}</div>
+      <div className="r"><span className="dayp">{s.finalDue ? `Day ${s.day}/${s.finalDue}` : `Day ${s.day}`}</span>{money && p.balance > 0 && <b>{L.inr(p.balance)}</b>}</div>
+    </button>
+  );
+}
+
+function ProjectCard({ p, money, role, setSheet }) {
+  const s = p.st, stagesLine = s.finalDue ? `Day ${s.day} of ${s.finalDue}` : `Day ${s.day}`;
+  const pill = ['late', 'silent'].includes(s.state) ? 'late' : s.state === 'due' ? 'due' : s.state === 'done' || s.state === 'off' ? 'old' : '';
+  return (
+    <div className="card tap" onClick={() => setSheet({ kind: 'project', id: p.id })}>
+      <div className="row1">
+        <div className="av">{initials(p.client)}</div>
+        <div className="who"><div className="nm">{p.client}</div><div className="brand">{p.brand || p.service}</div></div>
+        <span className={'age ' + pill}>{stagesLine}</span>
+      </div>
+      <div className={'status ' + s.state}>{s.stageName}: {s.label}</div>
+      <div className="pills">
+        <span className="pill">{p.service}</span>
+        {p.designerName && <span className="pill">{p.designerName}</span>}
+        {isActive(p) && !p.meeting_at && <span className="pill warn">Discovery pending</span>}
+        {isActive(p) && p.meeting_at && !p.designer_id && <span className="pill due">Needs a designer</span>}
+        {p.leadName && role !== 'lead' && <span className="pill">TL {p.leadName}</span>}
+        {money && p.balance > 0 && <span className="pill due">{L.inr(p.balance)} due</span>}
+        {p.rev.over && <span className="pill warn">Over revision limit</span>}
+        {p.rev.atLimit && <span className="pill Contacted">At revision limit</span>}
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ leads
+function LeadsView({ role, data, setSheet, projects }) {
+  const [filter, setFilter] = useState('new');
+  const [q, setQ] = useState('');
+  const today = L.todayIST(), now = Date.now();
+  const leads = data.leads;
+  const sets = {
+    new: leads.filter(l => l.status === 'new' && now - new Date(l.received_at).getTime() < 14 * 86400000),
+    follow: leads.filter(l => l.next_follow_up && l.next_follow_up <= today && !['won', 'lost'].includes(l.status)),
+    quote: leads.filter(l => l.status === 'quote_sent'),
+    won: leads.filter(l => l.status === 'won'),
+    all: leads
+  };
+  const setup = leads.filter(l => l.status === 'won' && !l.project_id);
+  const tiles = [['new', 'To call', 'phone'], ['follow', 'Follow-ups', 'clock'], ['quote', 'Quote sent', 'doc'], ['won', 'Won', 'star'], ['all', 'All', 'list']];
+  const ql = q.trim().toLowerCase();
+  const list = sets[filter].filter(l => !ql || `${l.name} ${l.brand} ${l.service} ${l.requirement}`.toLowerCase().includes(ql));
+  const asc = [...list].sort((a, b) => new Date(b.received_at) - new Date(a.received_at));
+  return (
+    <>
+      <div className="tiles">
+        {tiles.map(([k, label, ic]) => (
+          <button key={k} className={'tile' + (filter === k ? ' on' : '')} onClick={() => setFilter(k)}>
+            <div className="ic"><Icon n={ic} /></div><b>{sets[k].length}</b><span>{label}</span>
+          </button>))}
+      </div>
+      {(role === 'owner' || role === 'crm') && setup.length > 0 && <button className="emerg ok" onClick={() => setFilter('won')}><Icon n="star" /><div><b>{setup.length} won deal{setup.length > 1 ? 's' : ''} waiting for project setup</b><small>Open a won lead and tap "Create project". Sales has already entered the amount and advance.</small></div></button>}
+      <div className="bar"><div className="sbox"><span className="si"><Icon n="search" /></span><input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Search name, brand, requirement" /></div></div>
+      <div id="list">
+        {!asc.length && <div className="empty">No leads here.</div>}
+        {asc.slice(0, 100).map(l => <LeadCard key={l.id} l={l} role={role} setSheet={setSheet} />)}
+        {asc.length > 100 && <div className="fine">Showing the first 100. Use search to narrow down.</div>}
+      </div>
+    </>
+  );
+}
+
+function LeadCard({ l, role, setSheet }) {
+  const waiting = Date.now() - new Date(l.received_at).getTime();
+  const phone = L.normalizePhone(l.phone);
+  const canProject = (role === 'owner' || role === 'crm') && l.status === 'won' && !l.project_id;
+  return (
+    <div className="card">
+      <div className="row1 tap" onClick={() => setSheet({ kind: 'lead', id: l.id })}>
+        <div className="av">{initials(l.name === '(no name)' ? l.brand : l.name)}</div>
+        <div className="who"><div className="nm">{l.name || '(no name)'}</div><div className="brand">{l.brand || l.service}</div></div>
+        <span className={'age' + (l.status === 'new' && waiting > 3600000 ? ' late' : l.status !== 'new' ? ' old' : '')}>{l.status === 'new' ? L.ageLabel(l.received_at) : l.status.replace('_', ' ')}</span>
+      </div>
+      {l.requirement && <div className="sub">{l.requirement}</div>}
+      <div className="pills">{l.service && <span className="pill">{l.service}</span>}{l.source && l.source !== 'Instagram' && <span className="pill">{l.source}</span>}{l.quote_amount > 0 && <span className="pill money">Quote {L.inr(l.quote_amount)}</span>}{l.status === 'won' && <span className="pill Won">Won {L.inr(l.won_amount)}</span>}{l.status === 'won' && l.won_advance > 0 && <span className="pill">Advance {L.inr(l.won_advance)}</span>}{l.project_id && <span className="pill">Project created</span>}</div>
+      <div className="acts">
+        {phone ? <a className="btn call" href={`tel:+${phone}`} onClick={() => api.leadEvent(l.id, 'call').catch(() => {})}>Call</a> : <span className="btn off">Call</span>}
+        {phone ? <a className="btn wa" target="_blank" rel="noreferrer" href={L.waLink(phone, L.leadMessage(l))} onClick={() => api.leadEvent(l.id, 'whatsapp').catch(() => {})}>WhatsApp</a> : <span className="btn off">WhatsApp</span>}
+        {canProject ? <button className="btn upd" onClick={() => setSheet({ kind: 'add', lead: l })}>Create project</button> : <button className="btn upd" onClick={() => setSheet({ kind: 'lead', id: l.id })}>Update</button>}
+      </div>
+    </div>
+  );
+}

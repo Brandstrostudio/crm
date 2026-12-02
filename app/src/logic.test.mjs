@@ -1,0 +1,46 @@
+import * as L from './logic.js';
+let pass = 0, fail = 0;
+const eq = (a, b, m) => { if (JSON.stringify(a) === JSON.stringify(b)) pass++; else { fail++; console.log('FAIL', m, JSON.stringify(a), '!=', JSON.stringify(b)); } };
+const stages = [
+ { key: 'brief', name: 'Brief', owner: 'CRM', logo_due: 1, package_due: 1, other_due: 1, max_wait: 0 },
+ { key: 'direction', name: 'Direction', owner: 'Team', logo_due: 3, package_due: 3, other_due: 2, max_wait: 0 },
+ { key: 'withclient', name: 'With client', owner: 'Client', logo_due: 0, package_due: 0, other_due: 0, max_wait: 3 },
+ { key: 'revisions', name: 'Revisions', owner: 'Team', logo_due: 12, package_due: 15, other_due: 6, max_wait: 0 },
+ { key: 'payment', name: 'Final payment', owner: 'Client', logo_due: 0, package_due: 0, other_due: 0, max_wait: 2 },
+ { key: 'delivered', name: 'Delivered', owner: 'Done', logo_due: 0, package_due: 0, other_due: 0, max_wait: 0 },
+ { key: 'cancelled', name: 'Cancelled', owner: 'Off', logo_due: 0, package_due: 0, other_due: 0, max_wait: 0 }];
+eq(L.inr(120000), '₹1,20,000', 'inr lakh'); eq(L.inr(287200), '₹2,87,200', 'inr'); eq(L.inr(0), '₹0', 'inr 0');
+eq(L.todayIST(Date.UTC(2026, 10, 27, 19, 0)), '2026-11-28', 'IST rolls to next day after 18:30 UTC');
+eq(L.todayIST(Date.UTC(2026, 10, 27, 18, 0)), '2026-11-27', 'IST same day before 18:30 UTC');
+eq(L.dayNumber('2026-11-20', '2026-11-20'), 1, 'day1'); eq(L.dayNumber('2026-11-20', '2026-11-27'), 8, 'day8'); eq(L.dayNumber('2026-12-01', '2026-11-27'), 0, 'future');
+eq(L.categoryOf('Logo'), 'logo', 'cat'); eq(L.categoryOf('Brand Identity Package'), 'package', 'cat'); eq(L.categoryOf('Packaging'), 'other', 'cat'); eq(L.categoryOf('Label design'), 'other', 'cat');
+// logo revisions due day 12
+let s = L.projectState({ start_date: '2026-11-15', stage: 'revisions', service: 'Logo' }, stages, '2026-11-26'); // day 12
+eq([s.state, s.day], ['due', 12], 'day 12 due');
+s = L.projectState({ start_date: '2026-11-15', stage: 'revisions', service: 'Logo' }, stages, '2026-11-27'); // day 13
+eq([s.state, s.over], ['late', 1], 'day 13 late'); eq(s.label, '1 day late. Revisions was due Day 12', 'late label');
+s = L.projectState({ start_date: '2026-11-20', stage: 'revisions', service: 'Brand Identity Package' }, stages, '2026-11-27');
+eq(s.state, 'ok', 'package day 8 ok'); eq(s.label, 'Revisions due Day 15 (in 7 days)', 'package label');
+s = L.projectState({ start_date: '2026-10-01', stage: 'withclient', stage_since: '2026-11-20', service: 'Logo' }, stages, '2026-11-27');
+eq([s.state, s.waited, s.over], ['silent', 7, 4], 'client silent');
+s = L.projectState({ start_date: '2026-10-01', stage: 'payment', stage_since: '2026-11-25', service: 'Logo' }, stages, '2026-11-27');
+eq(s.state, 'due', 'payment wait limit hit exactly');
+eq(L.projectState({ start_date: '2026-10-01', stage: 'delivered', service: 'Logo' }, stages, '2026-11-27').state, 'done', 'done');
+eq(L.projectState({ start_date: '2026-10-01', stage: 'cancelled', service: 'Logo' }, stages, '2026-11-27').state, 'off', 'off');
+// revisions
+const fb = (k, n) => Array.from({ length: n }, () => ({ kind: k }));
+eq(L.revisionStatus('logo', [...fb('concept', 3), ...fb('correction', 5)]).over, false, 'at limit not over');
+eq(L.revisionStatus('logo', [...fb('concept', 3), ...fb('correction', 5)]).atLimit, true, 'at limit');
+eq(L.revisionStatus('logo', fb('correction', 6)).over, true, '6th correction over');
+eq(L.revisionStatus('package', fb('correction', 9)).over, false, 'package no cap');
+eq(L.revisionStatus('other', fb('concept', 9)).capped, false, 'packaging no cap');
+// phone + templates
+eq(L.normalizePhone('98765 43210'), '919876543210', 'phone'); eq(L.normalizePhone('12345'), '', 'bad phone');
+eq(L.fmtPhone('9876543210'), '+91 98765 43210', 'fmt phone');
+const t = L.fillTemplate(L.TEMPLATES[0][2], { client: 'Anand', brand: 'Rifuto', service: 'Logo', paid: 4000, balance: 4000, start_date: '2026-11-20', stages });
+eq(t.includes('₹4,000') && t.includes('Rifuto') && t.includes('Sun 22 Nov'), true, 'welcome template fills (direction Day 3 = 22 Nov)');
+eq(L.fillTemplate('Hi {name} {unknown}', { client: '', stages }), 'Hi there {unknown}', 'unknown kept');
+// sort
+const a = { st: { state: 'late', over: 5, day: 20 } }, b = { st: { state: 'late', over: 9, day: 12 } }, c = { st: { state: 'ok', over: 0, day: 3 } };
+eq([a, c, b].sort(L.compareProjects).map(x => x.st.over), [9, 5, 0], 'sort worst first');
+console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
