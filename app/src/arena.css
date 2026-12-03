@@ -132,3 +132,61 @@
 /* history / list lines: calm grey, not the red used for warnings */
 .ar .att small.dim{color:var(--mut);font-weight:500}
 .ar-list li.ar-me .ar-nm::after{content:' (you)';color:var(--mut);font-size:12px}
+
+/* ==========================================================================
+   Celebrations and motion (all switched off for people who prefer less motion)
+   ========================================================================== */
+
+/* podium rises: 2nd, then 1st, then 3rd; names drop in after */
+.ar-block{transform-origin:bottom;animation:ar-rise .7s cubic-bezier(.2,.8,.2,1) both}
+.ar-step.p2 .ar-block{animation-delay:.05s}.ar-step.p1 .ar-block{animation-delay:.25s}.ar-step.p3 .ar-block{animation-delay:.45s}
+.ar-step .ar-av,.ar-step .ar-pn,.ar-step .ar-pts{animation:ar-drop .45s ease-out both}
+.ar-step.p2 .ar-av,.ar-step.p2 .ar-pn,.ar-step.p2 .ar-pts{animation-delay:.5s}
+.ar-step.p1 .ar-av,.ar-step.p1 .ar-pn,.ar-step.p1 .ar-pts{animation-delay:.7s}
+.ar-step.p3 .ar-av,.ar-step.p3 .ar-pn,.ar-step.p3 .ar-pts{animation-delay:.9s}
+.ar-crown{animation:ar-crown .6s 1.1s cubic-bezier(.3,1.6,.5,1) both}
+@keyframes ar-rise{from{transform:scaleY(0)}to{transform:scaleY(1)}}
+@keyframes ar-drop{from{opacity:0;transform:translateY(-10px)}to{opacity:1;transform:none}}
+@keyframes ar-crown{from{opacity:0;transform:translateY(8px) scale(.4) rotate(-20deg)}to{opacity:1;transform:none}}
+
+/* a mission just done: green tick draws itself, the line is crossed out, then it slides away */
+.ar-mission.ticking{background:#e9f9ef;box-shadow:none;animation:ar-out .45s 1.4s ease-in forwards;cursor:default}
+.ar-mission.ticking .ar-check{background:var(--green);border-color:var(--green);animation:ar-pop2 .35s ease-out}
+.ar-mission.ticking .ar-check path{stroke-dasharray:24;stroke-dashoffset:24;animation:ar-draw .4s .15s ease-out forwards}
+.ar-mission.ticking .ar-mt b{text-decoration:line-through;text-decoration-color:var(--green);text-decoration-thickness:2px;color:#2f6b49}
+.ar-mission.ticking .ar-xp{background:var(--green);color:#fff}
+@keyframes ar-draw{to{stroke-dashoffset:0}}
+@keyframes ar-pop2{0%{transform:scale(.6)}60%{transform:scale(1.25)}100%{transform:scale(1)}}
+@keyframes ar-out{to{opacity:0;transform:translateX(24px);max-height:0;padding-top:0;padding-bottom:0;margin:0}}
+
+/* rank went up: small badge that pulses a few times */
+.ar-rankup{display:inline-flex;align-items:center;gap:2px;margin-left:6px;background:var(--volt);color:var(--navy);font-size:11px;font-weight:900;border-radius:999px;padding:3px 7px;vertical-align:middle;animation:ar-pulse 1s ease-in-out 4}
+@keyframes ar-pulse{0%,100%{transform:scale(1);box-shadow:0 0 0 0 rgba(217,242,0,.7)}50%{transform:scale(1.12);box-shadow:0 0 0 8px rgba(217,242,0,0)}}
+
+/* level up: gold badge spins in over a soft dark layer */
+.ar-lvup{position:fixed;inset:0;z-index:40;display:flex;align-items:center;justify-content:center;background:rgba(19,14,61,.55);animation:ar-fade .3s .6s both;cursor:pointer;padding:20px}
+.ar-lvup-card{position:relative;overflow:hidden;background:linear-gradient(160deg,#1c1655,var(--navy2));color:#fff;border-radius:30px;padding:30px 34px 22px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:6px;min-width:260px;max-width:340px;box-shadow:0 30px 60px rgba(0,0,0,.4);animation:ar-zoom .5s .65s cubic-bezier(.2,1.4,.4,1) both}
+.ar-lvup-rays{position:absolute;inset:-60%;background:repeating-conic-gradient(from 0deg,rgba(233,207,122,.16) 0 10deg,transparent 10deg 30deg);animation:ar-spin 9s linear infinite;pointer-events:none}
+.ar-lvup-badge{position:relative;width:86px;height:86px;border-radius:26px;background:linear-gradient(150deg,var(--gold2),var(--gold));color:var(--gold-ink);font-size:40px;font-weight:900;display:flex;align-items:center;justify-content:center;box-shadow:0 12px 30px rgba(201,162,58,.5);animation:ar-badge .7s .8s cubic-bezier(.2,1.5,.4,1) both}
+.ar-lvup-card b{position:relative;font-size:24px;letter-spacing:-.4px;color:var(--volt);margin-top:8px}
+.ar-lvup-card span{position:relative;font-size:15px;font-weight:700}
+.ar-lvup-card small{position:relative;color:#a9a4d8;font-size:11.5px;margin-top:6px}
+@keyframes ar-fade{from{opacity:0}to{opacity:1}}
+@keyframes ar-zoom{from{opacity:0;transform:scale(.7)}to{opacity:1;transform:none}}
+@keyframes ar-badge{from{transform:rotate(-200deg) scale(.2)}to{transform:none}}
+@keyframes ar-spin{to{transform:rotate(360deg)}}
+
+/* cards at the top: team wins, rank up, while you were away */
+.ar-cards{position:fixed;top:78px;right:16px;z-index:35;display:flex;flex-direction:column;gap:8px;width:min(360px,calc(100vw - 24px));pointer-events:none}
+.ar-card{pointer-events:auto;display:flex;align-items:center;gap:12px;width:100%;text-align:left;border:0;font:inherit;cursor:pointer;background:linear-gradient(160deg,#211a63,var(--navy2));color:#fff;border-radius:20px;padding:12px 14px;box-shadow:0 16px 34px rgba(19,14,61,.4);animation:ar-slide .45s cubic-bezier(.2,1.2,.4,1) both}
+.ar-card-ic{flex:none;width:36px;height:36px;border-radius:12px;display:flex;align-items:center;justify-content:center;background:var(--volt);color:var(--navy)}
+.ar-card.team .ar-card-ic{background:linear-gradient(150deg,var(--gold2),var(--gold));color:var(--gold-ink)}
+.ar-card-t{min-width:0}.ar-card-t b{display:block;font-size:14px;overflow-wrap:anywhere}.ar-card-t small{display:block;color:#bdb7ee;font-size:12px;margin-top:2px;overflow-wrap:anywhere}
+@keyframes ar-slide{from{opacity:0;transform:translateX(40px)}to{opacity:1;transform:none}}
+@media(max-width:600px){.ar-cards{top:auto;bottom:140px;right:12px;left:12px;width:auto}@keyframes ar-slide{from{opacity:0;transform:translateY(20px)}to{opacity:1;transform:none}}}
+
+@media(prefers-reduced-motion:reduce){
+  .ar-block,.ar-step .ar-av,.ar-step .ar-pn,.ar-step .ar-pts,.ar-crown,.ar-rankup,.ar-lvup,.ar-lvup-card,.ar-lvup-badge,.ar-lvup-rays,.ar-card,.ar-mission.ticking .ar-check{animation:none}
+  .ar-mission.ticking{animation:ar-out .01s 1.4s forwards}
+  .ar-mission.ticking .ar-check path{animation:none;stroke-dashoffset:0}
+}

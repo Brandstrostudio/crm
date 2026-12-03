@@ -7,7 +7,7 @@ import { Dashboard, TeamView, SalesView } from './views.jsx';
 import { AssignView, MyDay, isActive } from './team.jsx';
 import { QuotesView } from './quotes.jsx';
 import { DiscoveryView, DiscoveryList, DiscDoneSheet } from './discovery.jsx';
-import { ArenaStrip, ArenaView, XpBurst, useXpGain, arenaTabFor } from './arena.jsx';
+import { ArenaStrip, ArenaView, XpBurst, useArenaFx, LevelUp, FxCards, arenaTabFor } from './arena.jsx';
 
 const PAGE = {
   home: ['Overview', 'How Brandstro is doing today.'],
@@ -117,7 +117,27 @@ export default function App() {
     catch (e) { say(e.message); return false; }
   }, [reload, say]);
 
-  const [xpGain, clearXp] = useXpGain(arena);
+  const [cards, setCards] = useState([]);   // pop-up cards: team wins, rank up, while you were away
+  const pushCard = useCallback(c => setCards(cs => [...cs.slice(-2), { ...c, id: Date.now() + Math.random() }]), []);
+  const fx = useArenaFx(arena, profile && !profile.none ? profile.id : null, pushCard);
+  // team wins: check every 30 seconds while the app is open (everyone in the CRM, if the owner has celebrations on)
+  const celebrate = !!(arena && arena.enabled && arena.celebrations);
+  useEffect(() => {
+    if (!celebrate || !profile || profile.none) return;
+    const key = 'arena_feed_' + profile.id; let stop = false;
+    const tick = async () => {
+      if (document.visibilityState !== 'visible') return;
+      try {
+        const last = localStorage.getItem(key);
+        const r = await api.arenaFeed(last === null ? null : Number(last));
+        if (stop || !r) return;
+        if (r.max_id !== null && r.max_id !== undefined) localStorage.setItem(key, r.max_id);
+        (r.events || []).forEach(e => pushCard({ kind: 'team', icon: e.kind === 'rank' || e.kind === 'champion' ? 'crown' : e.kind === 'level' ? 'bolt' : 'star', title: e.text }));
+      } catch (e) { /* offline: try again next time */ }
+    };
+    tick(); const t = setInterval(tick, 30000);
+    return () => { stop = true; clearInterval(t); };
+  }, [celebrate, profile, pushCard]);
   const today = L.todayIST();
   const money = role === 'owner' || role === 'crm';
 
@@ -148,7 +168,7 @@ export default function App() {
   };
   const openQuote = l => { setSheet(null); setQPrefill(l); setTab('quotes'); window.scrollTo({ top: 0 }); };
   const openDiscovery = pid => { setSheet(null); setDisc(pid); window.scrollTo({ top: 0 }); };
-  const ctx = { openDiscovery, role, profile, data, projects, today, money, act, say, reload, arena, reloadArena, setTab, setSheet: openSheet, wide, selected, setSelected, openQuote, qPrefill, clearPrefill: () => setQPrefill(null) };
+  const ctx = { openDiscovery, role, profile, data, projects, today, money, act, say, reload, arena, reloadArena, fx, setTab, setSheet: openSheet, wide, selected, setSelected, openQuote, qPrefill, clearPrefill: () => setQPrefill(null) };
   const waitingDisc = projects.filter(p => isActive(p) && !p.meeting_at).length;
   const pg = PAGE[tab] || ['', ''];
   const open = sheet && sheet.kind;
@@ -170,7 +190,7 @@ export default function App() {
         {(role === 'owner' || role === 'crm') && tab === 'leads' && <button className="cta" onClick={() => setSheet({ kind: 'closed' })}><Icon n="plus" /><span>Add closed deal</span></button>}
       </div>}
       {loadErr && <div className="warnbox" style={{ margin: '8px 16px' }}>{loadErr}</div>}
-      {data && !disc && arenaOn && tab === arenaTabFor(role) && <ArenaStrip arena={arena} setTab={setTab} setSheet={openSheet} />}
+      {data && !disc && arenaOn && tab === arenaTabFor(role) && <ArenaStrip arena={arena} setTab={setTab} setSheet={openSheet} fx={fx} />}
       {!data && !loadErr && <div id="load">Loading...</div>}
       {data && !disc && tab === 'home' && <Dashboard {...ctx} />}
       {data && !disc && tab === 'projects' && <ProjectsView {...ctx} />}
@@ -193,7 +213,9 @@ export default function App() {
         {open === 'lead' && <LeadSheet {...ctx} id={sheet.id} onClose={() => setSheet(null)} />}
       </Sheet>
       <Toast text={toast} />
-      {xpGain > 0 && <XpBurst key={arena && arena.xp_total} amount={xpGain} onDone={clearXp} />}
+      {fx.gain > 0 && <XpBurst key={arena && arena.xp_total} amount={fx.gain} onDone={fx.clearGain} />}
+      {fx.levelUp && <LevelUp from={fx.levelUp.from} to={fx.levelUp.to} onDone={fx.clearLevelUp} />}
+      {cards.length > 0 && <FxCards cards={cards} onClose={id => setCards(cs => cs.filter(c => c.id !== id))} />}
     </>
   );
 }

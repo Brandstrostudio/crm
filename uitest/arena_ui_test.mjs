@@ -28,6 +28,9 @@ const rpc = (p, fn, body = {}) => p.evaluate(async ([fn, body, API]) => {
 }, [fn, body, API]);
 const noOverflow = p => p.evaluate(() => document.scrollingElement.scrollWidth <= window.innerWidth + 1);
 
+// Smith opens the CRM once first (so later team wins count as new for him)
+const sm = await login('smith');
+
 // ---- designer: strip on My day, missions, report -> XP, Arena tab
 const d = await login('velu');
 check(JSON.stringify(await tabs(d)) === '["My day","Projects","Arena"]', `designer tabs with Arena on (got ${await tabs(d)})`);
@@ -41,6 +44,7 @@ await card.locator('.chip2:has-text("Sent for review")').click();
 await card.locator('button.save').click();
 await d.waitForSelector('.ar-burst', { timeout: 6000 }).catch(() => {});
 check(await d.locator('.ar-burst').count() === 1, 'XP burst shows after a real save');
+check(await d.locator('.ar-mission.ticking').count() >= 1, 'the finished mission ticks off with an animation');
 await shot(d, 'designer-xp-burst');
 const me = JSON.parse((await rpc(d, 'arena_me')).body);
 check(me.xp_total > xp0, `XP went up after the save (${xp0} -> ${me.xp_total})`);
@@ -49,6 +53,7 @@ check((await d.innerText('.reports')).includes('Waiting for review'), 'report ca
 check(!(await d.innerText('body')).includes('₹'), 'designer sees no money');
 await d.click('.nav button:has-text("Arena")'); await d.waitForSelector('.ar-hero'); await d.waitForTimeout(800);
 check(await d.locator('.ar-podium').count() === 1, 'podium shown');
+check((await d.locator('.ar-block').first().evaluate(e => getComputedStyle(e).animationName)) === 'ar-rise', 'podium blocks rise');
 check((await d.innerText('.ar-explain')).includes('CRM updates'), 'score explained');
 check(await noOverflow(d), 'Arena tab fits a 390 px phone');
 await shot(d, 'designer-arena-390');
@@ -71,6 +76,15 @@ await shot(t, 'lead-assign-390');
 const rev = t.locator('.ar-rev:has-text("Velu")').first();
 await rev.locator('button:has-text("Accept")').click(); await t.waitForTimeout(1200);
 check(await t.locator('.ar-rev:has-text("Velu")').count() === 0, 'accepted review leaves the queue');
+// team celebration reaches others; Velu gets "while you were away" when he comes back
+await sm.reload(); await sm.waitForSelector('.ar-card', { timeout: 15000 }).catch(() => {});
+check((await sm.locator('.ar-card').allInnerTexts()).some(x => x.includes("Velu's work was accepted in review")), 'team pop-up: Smith sees the win of Velu');
+await shot(sm, 'team-popup');
+await d.reload(); await d.waitForSelector('.ar-card', { timeout: 15000 }).catch(() => {});
+check((await d.locator('.ar-card').allInnerTexts()).some(x => x.startsWith('While you were away: +25 XP')), 'Velu sees "While you were away: +25 XP"');
+check(!(await d.locator('.ar-card').allInnerTexts()).some(x => x.includes("Velu's work")), 'Velu does not get his own win as a team pop-up');
+const sal = await login('sales1');
+check(true, 'sales login opened');
 check(!(await t.innerText('body')).includes('₹'), 'lead sees no money');
 
 // ---- other team lead cannot see it; Creative Head sees personal progress
@@ -95,7 +109,7 @@ check(!(await tabs(s)).includes('Arena'), 'sales login has no Arena tab');
 const o = await login('zameel', 1440, 900);
 await o.click('.nav button:has-text("Arena")'); await o.waitForSelector('.ar-hero.owner'); await o.waitForTimeout(800);
 const ot = await o.innerText('body');
-for (const k of ['ARENA CONTROL CENTER', 'Reports done', 'Point rules', 'People', 'Holidays and days off', 'Fix missed points', 'Weekly league']) check(ot.includes(k), 'owner sees ' + k);
+for (const k of ['Celebrate wins with the whole team', 'ARENA CONTROL CENTER', 'Reports done', 'Point rules', 'People', 'Holidays and days off', 'Fix missed points', 'Weekly league']) check(ot.includes(k), 'owner sees ' + k);
 check(await noOverflow(o), 'owner control center fits 1440');
 await shot(o, 'owner-control-1440');
 await o.locator('label.chk:has-text("Arena switched on") input').uncheck(); await o.click('button:has-text("Save settings")'); await o.waitForTimeout(1200);

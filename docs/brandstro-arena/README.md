@@ -86,6 +86,20 @@ Levels: lifetime XP, anchors Lv1 0 · Lv5 500 · Lv10 1,500 · Lv15 3,000 · Lv2
 `arena_me()`, `arena_board(p_week)`, `arena_review_queue()`, `arena_review(p_id, p_accept, p_note)`, `arena_set_me(p_public, p_alias)`, `arena_appeal(p_week, p_message)`.
 Owner: `arena_admin()`, `arena_settings_set(p jsonb)`, `arena_rule_set(p_key, p_xp, p_active)`, `arena_player_set(p_person, p_excluded)`, `arena_day_off_set(...)` (owner or HR), `arena_appeal_answer(...)`, `arena_xp_reverse(p_id, p_reason)`, `arena_reconcile()`. Every owner change is written to `arena_audit`.
 
+## Celebrations and motion (added 3 Dec 2026, local only until deployed)
+
+| Effect | When | Who sees it |
+|---|---|---|
+| "+N XP" pop-up (counts up) | a save earns points | the person |
+| Mission tick (green tick draws, line crossed, slides away) | a mission is finished | the person |
+| Level up (gold badge spins in, title change) | new level, also on the next login if it happened while away | the person |
+| Rank-up badge "▲ #5→#4" + card | the person's rank improved since they last looked (stored on that device) | the person |
+| "While you were away: +N XP" card | first load after XP was earned while not using the app | the person |
+| Podium rise (2nd, 1st, 3rd; names and crown drop in) | leaderboard opens / week changes | everyone |
+| **Team celebration card** | someone's work is accepted in review, files delivered, client brief confirmed, a new level title (Explorer, Creator…), top 3 / #1 this week, week winner | **everyone logged in to the CRM** (all roles), polled every 30 seconds |
+
+Team celebrations: `arena_feed` table, written only by triggers/functions with safe text (board name + achievement; never points, client names or money). The app polls `arena_feed(p_after)`; a person never gets their own win as a team card; the first visit shows nothing old; only the last 24 hours. Rank/champion events are checked at most once a minute (`arena_feed_ranks`). Owner switch: Control Center → "Celebrate wins with the whole team" (`arena_settings.celebrations`). Each person can switch their own wins off: Arena → "Celebrate my wins with the team" (`arena_players.celebrate`); people hidden from the board are never announced. All motion is off for people who prefer reduced motion; no sound.
+
 ## App behaviour
 
 - Arena **off** (default): staff see exactly today's CRM. The owner sees an Arena tab with the Control Center only.

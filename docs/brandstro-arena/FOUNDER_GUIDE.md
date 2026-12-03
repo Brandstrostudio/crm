@@ -30,6 +30,8 @@ Switching Arena off takes effect immediately; the team's CRM goes back to exactl
 | Latest points → Correct | Take back points given by mistake (needs a reason; the person sees it). Nothing is deleted. |
 | Fix missed points | Adds any points that were missed because of an error. Safe to press again. |
 
+| Celebrate wins with the whole team | Short "well done" pop-ups in everyone's CRM when someone's work is accepted, files are delivered, a brief is confirmed, someone reaches a new title, the top 3 / #1 of the week, and the week winner. Untick to stop them for everyone. |
+
 Every change you make is recorded.
 
 ## Fair-play rules built in

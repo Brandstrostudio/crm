@@ -163,6 +163,21 @@ create table if not exists arena_errors (
   message text not null
 );
 
+-- ---------------------------------------------------------------- team celebrations (owner switch + each person's own choice)
+alter table arena_settings add column if not exists celebrations boolean not null default true;
+alter table arena_players  add column if not exists celebrate    boolean not null default true;
+create table if not exists arena_feed (
+  id     bigserial primary key,
+  at     timestamptz not null default now(),
+  person uuid not null references profiles(id) on delete cascade,
+  kind   text not null,                     -- level / review / delivered / handover / rank / champion
+  text   text not null,                     -- written here from safe facts only: board name + achievement (no points, clients or money)
+  idem   text not null unique
+);
+create index if not exists arena_feed_at on arena_feed(at);
+create table if not exists arena_rank_best (week date not null, person uuid not null references profiles(id) on delete cascade, best int not null, primary key (week, person));
+create table if not exists arena_state (key text primary key, value text not null);
+
 -- ================================================================ internal helpers (security invoker: they only work inside the definer functions below)
 create or replace function arena_today() returns date language sql stable as $$ select (now() at time zone 'Asia/Kolkata')::date $$;
 create or replace function arena_day_of(ts timestamptz) returns date language sql stable as $$ select (ts at time zone 'Asia/Kolkata')::date $$;
@@ -186,6 +201,38 @@ create or replace function arena_due_day(p_stage text, p_service text) returns i
   select case category_of(p_service) when 'logo' then s.logo_due when 'package' then s.package_due else s.other_due end
   from stages s where s.key = p_stage
 $$;
+
+-- lifetime levels, same table as the app (logic.js LEVELS): anchors 1:0 5:500 10:1500 15:3000 20:5000 25:8000 30:12000, rounded to 10
+create or replace function arena_levels() returns int[] language sql immutable as $$
+  select array_agg(x order by l) from (
+    select g.l, case when g.l = a.l0 then a.x0 else (round((a.x0 + (a.x1 - a.x0) * (g.l - a.l0)::numeric / (a.l1 - a.l0)) / 10) * 10)::int end x
+    from (values (1,0,5,500),(5,500,10,1500),(10,1500,15,3000),(15,3000,20,5000),(20,5000,25,8000),(25,8000,30,12000)) a(l0,x0,l1,x1)
+    cross join lateral generate_series(a.l0, a.l1 - 1) g(l)
+    union all select 30, 12000) z
+$$;
+create or replace function arena_level(p_xp numeric) returns int language sql immutable as $$
+  select count(*)::int from unnest(arena_levels()) t where t <= greatest(coalesce(p_xp, 0), 0)
+$$;
+create or replace function arena_title(p_level int) returns text language sql immutable as $$
+  select case when p_level >= 30 then 'Brandstro Legend' when p_level >= 25 then 'Champion' when p_level >= 20 then 'Master'
+              when p_level >= 15 then 'Creative Pro' when p_level >= 10 then 'Creator' when p_level >= 5 then 'Explorer' else 'Rookie' end
+$$;
+create or replace function arena_display(p_person uuid) returns text language sql stable as $$
+  select coalesce(nullif(trim(pl.alias), ''), split_part(pr.name, ' ', 1)) from profiles pr left join arena_players pl on pl.person = pr.id where pr.id = p_person
+$$;
+-- may this person's win be shown to the team? owner switch on, person on the board, person did not switch celebrations off
+create or replace function arena_can_celebrate(p_person uuid) returns boolean language sql stable as $$
+  select coalesce((select celebrations from arena_settings where id = 1), false)
+     and exists (select 1 from profiles pr left join arena_players pl on pl.person = pr.id
+                 where pr.id = p_person and pr.active and pr.role <> 'owner'
+                   and coalesce(pl.public, true) and coalesce(pl.celebrate, true) and not coalesce(pl.excluded, false))
+$$;
+create or replace function arena_celebrate(p_person uuid, p_kind text, p_text text, p_idem text) returns void language plpgsql as $$
+begin
+  if arena_can_celebrate(p_person) then
+    insert into arena_feed(person, kind, text, idem) values (p_person, p_kind, left(p_text, 140), p_idem) on conflict (idem) do nothing;
+  end if;
+end $$;
 
 create or replace function arena_rule_xp(p_key text) returns int language sql stable as $$
   select case when active then xp else 0 end from arena_rules where key = p_key order by version desc limit 1
@@ -358,6 +405,28 @@ begin
   return new;
 end $$;
 
+create or replace function arena_t_xp() returns trigger language plpgsql as $$
+declare tot numeric; lb int; la int; who text;
+begin
+  begin
+    if new.kind = 'award' and new.xp > 0 then
+      who := arena_display(new.person);
+      select coalesce(sum(xp), 0) into tot from arena_xp where person = new.person;
+      lb := arena_level(tot - new.xp); la := arena_level(tot);
+      if arena_title(la) <> arena_title(lb) then
+        perform arena_celebrate(new.person, 'level', who || ' reached Level ' || la || ' · ' || arena_title(la), 'level:' || new.person || ':' || la);
+      end if;
+      if new.rule_key = 'review_accepted' then perform arena_celebrate(new.person, 'review', who || '''s work was accepted in review', 'fx:' || new.id);
+      elsif new.rule_key = 'delivered' then perform arena_celebrate(new.person, 'delivered', who || ' delivered final files to a client', 'fx:' || new.id);
+      elsif new.rule_key = 'handover' then perform arena_celebrate(new.person, 'handover', who || ' got a client brief confirmed', 'fx:' || new.id);
+      end if;
+    end if;
+  exception when others then insert into arena_errors(source, message) values ('arena_xp', sqlerrm); end;
+  return new;
+end $$;
+
+drop trigger if exists arena_xp_fx on arena_xp;
+create trigger arena_xp_fx after insert on arena_xp for each row execute function arena_t_xp();
 drop trigger if exists arena_report on work_reports;
 create trigger arena_report after insert or update on work_reports for each row execute function arena_t_report();
 drop trigger if exists arena_log on project_log;
@@ -468,6 +537,8 @@ begin
            case when not c.provisional and c.public then rank() over (partition by (not c.provisional and c.public) order by c.score desc) end, c.detail
     from arena_cohort(p_week, p_week + 6) c
     on conflict do nothing;
+    perform arena_celebrate(sn.person, 'champion', sn.display || ' won the week of ' || to_char(p_week, 'DD Mon'), 'champ:' || p_week || ':' || sn.person)
+      from arena_week_snap sn where sn.week = p_week and sn.rank = 1;
   end if;
   if exists (select 1 from arena_weeks w where w.week = p_week) then
     return query select sn.person, sn.display, sn.public, sn.score, sn.provisional, sn.rank, sn.detail, true from arena_week_snap sn where sn.week = p_week;
@@ -565,7 +636,8 @@ begin
   return jsonb_build_object(
     'enabled', true, 'role', pr.role, 'name', pr.name, 'pilot_start', s.pilot_start, 'today', t, 'week_start', wk, 'min_note', s.min_note,
     'competes', cohort,
-    'player', jsonb_build_object('public', coalesce(pl.public, true), 'alias', coalesce(pl.alias, ''), 'excluded', coalesce(pl.excluded, false)),
+    'player', jsonb_build_object('public', coalesce(pl.public, true), 'alias', coalesce(pl.alias, ''), 'excluded', coalesce(pl.excluded, false), 'celebrate', coalesce(pl.celebrate, true)),
+    'celebrations', s.celebrations,
     'xp_total', (select coalesce(sum(xp), 0) from arena_xp where person = me),
     'xp_week', (select coalesce(sum(xp), 0) from arena_xp where person = me and arena_day_of(at) >= wk),
     'xp_today', (select coalesce(sum(xp), 0) from arena_xp where person = me and arena_day_of(at) = t),
@@ -617,13 +689,14 @@ begin
 end $$;
 
 -- My leaderboard choices: show me or not, and an optional alias.
-create or replace function arena_set_me(p_public boolean, p_alias text default '') returns void
+drop function if exists arena_set_me(boolean, text);
+create or replace function arena_set_me(p_public boolean, p_alias text default '', p_celebrate boolean default true) returns void
 language plpgsql security definer set search_path = public as $$
 begin
   if app_role() is null then raise exception 'Not allowed'; end if;
   if length(coalesce(p_alias, '')) > 24 then raise exception 'Alias can be at most 24 characters'; end if;
-  insert into arena_players(person, public, alias) values (auth.uid(), coalesce(p_public, true), trim(coalesce(p_alias, '')))
-  on conflict (person) do update set public = excluded.public, alias = excluded.alias, updated_at = now();
+  insert into arena_players(person, public, alias, celebrate) values (auth.uid(), coalesce(p_public, true), trim(coalesce(p_alias, '')), coalesce(p_celebrate, true))
+  on conflict (person) do update set public = excluded.public, alias = excluded.alias, celebrate = excluded.celebrate, updated_at = now();
 end $$;
 
 -- A private request to check my score.
@@ -695,6 +768,7 @@ begin
     min_days         = coalesce((p->>'min_days')::int, min_days),
     assign_sla_hours = coalesce((p->>'assign_sla_hours')::int, assign_sla_hours),
     min_note         = coalesce((p->>'min_note')::int, min_note),
+    celebrations     = coalesce((p->>'celebrations')::boolean, celebrations),
     updated_at = now(), updated_by = auth.uid()
   where id = 1;
   if (select enabled and pilot_start is null from arena_settings where id = 1) then raise exception 'Set the pilot start time before switching Arena on'; end if;
@@ -774,6 +848,41 @@ begin
   return (select count(*) from arena_xp) - before;
 end $$;
 
+-- ---------------------------------------------------------------- team celebrations: rank moves (checked at most once a minute) and the feed the app polls
+create or replace function arena_feed_ranks() returns void language plpgsql as $$
+declare st text; wk date := arena_week_of(arena_today()); r record; tier int;
+begin
+  select value into st from arena_state where key = 'rank_check';
+  if st is not null and st::timestamptz > now() - interval '60 seconds' then return; end if;
+  insert into arena_state(key, value) values ('rank_check', now()::text) on conflict (key) do update set value = excluded.value;
+  perform 1 from arena_ranked(wk - 7) limit 1;   -- makes last week final when it is time (champions)
+  for r in select * from arena_ranked(wk) x where x.rank is not null and x.rank <= 3 loop
+    tier := case when r.rank = 1 then 1 else 3 end;
+    if not exists (select 1 from arena_rank_best b where b.week = wk and b.person = r.person and b.best <= r.rank) then
+      insert into arena_rank_best(week, person, best) values (wk, r.person, r.rank)
+      on conflict (week, person) do update set best = least(arena_rank_best.best, excluded.best);
+      perform arena_celebrate(r.person, 'rank', case when tier = 1 then r.display || ' is #1 this week' else r.display || ' moved into the top 3 this week' end,
+                              'rank:' || wk || ':' || r.person || ':' || tier);
+    end if;
+  end loop;
+end $$;
+
+-- What the app polls: other people's wins since the last one I saw (never my own; only safe text)
+create or replace function arena_feed(p_after bigint default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare s arena_settings; mx bigint;
+begin
+  if app_role() is null then raise exception 'Not allowed'; end if;
+  select * into s from arena_settings where id = 1;
+  if not s.enabled or not s.celebrations then return jsonb_build_object('max_id', null, 'events', '[]'::jsonb); end if;
+  begin perform arena_feed_ranks(); exception when others then insert into arena_errors(source, message) values ('feed_ranks', sqlerrm); end;
+  select max(id) into mx from arena_feed;
+  return jsonb_build_object('max_id', coalesce(mx, 0), 'events', case when p_after is null then '[]'::jsonb else
+    (select coalesce(jsonb_agg(jsonb_build_object('id', f.id, 'at', f.at, 'kind', f.kind, 'text', f.text) order by f.id), '[]'::jsonb)
+       from (select * from arena_feed where id > p_after and person <> auth.uid() and at > now() - interval '24 hours' order by id desc limit 5) f
+      where arena_can_celebrate(f.person)) end);
+end $$;
+
 -- ================================================================ lock down: arena tables only through the functions above
 alter table arena_settings  enable row level security;
 alter table arena_rules     enable row level security;
@@ -787,19 +896,23 @@ alter table arena_week_snap enable row level security;
 alter table arena_appeals   enable row level security;
 alter table arena_audit     enable row level security;
 alter table arena_errors    enable row level security;
+alter table arena_feed      enable row level security;
+alter table arena_rank_best enable row level security;
+alter table arena_state     enable row level security;
 revoke all on arena_settings, arena_rules, arena_players, arena_xp, arena_reviews, arena_proj_hist, arena_days_off,
-              arena_weeks, arena_week_snap, arena_appeals, arena_audit, arena_errors from anon, authenticated;
+              arena_weeks, arena_week_snap, arena_appeals, arena_audit, arena_errors, arena_feed, arena_rank_best, arena_state from anon, authenticated;
 revoke all on all sequences in schema public from anon;
 
 do $$ declare f text; begin
   foreach f in array array['arena_today()','arena_day_of(timestamptz)','arena_day_start(date)','arena_week_of(date)','arena_live(timestamptz)',
-    'arena_effort(text)','arena_rule_xp(text)','arena_due_day(text,text)','arena_award(uuid,text,text,text,text,timestamptz,uuid,text)','arena_reverse(text,text,uuid)',
+    'arena_effort(text)','arena_rule_xp(text)','arena_levels()','arena_level(numeric)','arena_title(int)','arena_display(uuid)','arena_can_celebrate(uuid)',
+    'arena_celebrate(uuid,text,text,text)','arena_t_xp()','arena_feed_ranks()','arena_due_day(text,text)','arena_award(uuid,text,text,text,text,timestamptz,uuid,text)','arena_reverse(text,text,uuid)',
     'arena_is_workday(uuid,date)','arena_due(uuid,date)','arena_day_status(uuid,date)','arena_process_report(work_reports)','arena_process_log(project_log)',
     'arena_process_payment(payments)','arena_process_discovery(discovery,uuid,timestamptz)','arena_t_report()','arena_t_log()','arena_t_payment()',
     'arena_t_discovery()','arena_t_project()','arena_score(uuid,date,date)','arena_points(numeric,numeric,numeric,numeric)','arena_streak(uuid,date)','arena_cohort(date,date)','arena_ranked(date)'] loop
     execute 'revoke execute on function ' || f || ' from public, anon, authenticated';
   end loop;
-  foreach f in array array['arena_board(date)','arena_me()','arena_review_queue()','arena_review(bigint,boolean,text)','arena_set_me(boolean,text)',
+  foreach f in array array['arena_board(date)','arena_me()','arena_review_queue()','arena_review(bigint,boolean,text)','arena_set_me(boolean,text,boolean)','arena_feed(bigint)',
     'arena_appeal(date,text)','arena_admin()','arena_settings_set(jsonb)','arena_rule_set(text,int,boolean)','arena_player_set(uuid,boolean)',
     'arena_day_off_set(date,uuid,text,boolean)','arena_appeal_answer(bigint,text,text)','arena_xp_reverse(bigint,text)','arena_reconcile()'] loop
     execute 'revoke execute on function ' || f || ' from public, anon';

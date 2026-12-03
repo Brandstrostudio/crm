@@ -107,6 +107,8 @@ const report = (db, n, pid, day, status = 'working', note = 'Worked on the conce
   await report(db, 9, smithOk, D(2), 'done', 'Late edit after the week was final');
   const board2 = await call(db, 7, 'arena_board', { p_week: W });
   check(JSON.stringify(board2.rows) === JSON.stringify(board.rows), 'final week snapshot does not change afterwards');
+  const champs = (await db.query("select text from arena_feed where kind = 'champion' order by text")).rows.map(r => r.text);
+  check(champs.length === 2 && champs.every(t => /won the week of/.test(t)), 'both week winners are celebrated: ' + champs.join(' / '));
 
   // privacy at the database layer
   check(await fails_(asUser(db, uid(7), tx => tx.query('select * from arena_xp'))), 'designer cannot read the XP ledger directly');
@@ -149,6 +151,12 @@ const report = (db, n, pid, day, status = 'working', note = 'Worked on the conce
   check(await xpOf(db, 7) === 75 && await xpOf(db, 5) === 15, 'accept: designer +25, reviewer +15');
   check(await fails_(call(db, 5, 'arena_review', { p_id: rq[0].id, p_accept: true }), /already/), 'cannot review twice');
   check((await one(db, `select count(*)::int n from project_log where project_id = $1 and note like 'Review accepted by Ajay S%'`, [p1])).n === 1, 'review shows in the project history');
+  const feedOther = await call(db, 8, 'arena_feed', { p_after: 0 });
+  check(feedOther.events.some(e => e.text === "Velu's work was accepted in review"), 'the team sees the review win of Velu');
+  check(feedOther.events.every(e => JSON.stringify(Object.keys(e).sort()) === '["at","id","kind","text"]'), 'feed items carry only id, time, kind and text');
+  check(!(await call(db, 7, 'arena_feed', { p_after: 0 })).events.some(e => /^Velu/.test(e.text)), 'you do not get your own win as a team pop-up');
+  check(!JSON.stringify(feedOther).includes('Client'), 'no client names in celebrations');
+  check((await call(db, 8, 'arena_feed', {})).events.length === 0, 'first visit: nothing old pops up');
 
   await call(db, 5, 'add_work_report', { pid: p2, p_status: 'review', p_note: 'My own logo concepts' });
   const own = (await call(db, 5, 'arena_review_queue'));
@@ -202,6 +210,17 @@ const report = (db, n, pid, day, status = 'working', note = 'Worked on the conce
   check(await fails_(call(db, 7, 'arena_day_off_set', { p_day: T }), /Owner or HR/), 'designer cannot add days off');
   await call(db, 13, 'arena_day_off_set', { p_day: addDays(T, 1), p_note: 'Diwali' });
   check((await one(db, 'select count(*)::int n from arena_days_off')).n === 1, 'HR can add a holiday');
+
+  // celebrations: level titles, opt-out, owner switch
+  await call(db, 9, 'arena_set_me', { p_public: true, p_alias: 'Pixel King', p_celebrate: false });
+  await db.query(`insert into arena_xp(person, rule_key, rule_version, xp, source, idem) values ($1,'daily_reports',1,600,'test','t-smith'), ($2,'daily_reports',1,600,'test','t-giya')`, [uid(9), uid(10)]);
+  const lv = (await db.query("select text from arena_feed where kind = 'level'")).rows.map(r => r.text);
+  check(lv.includes('Giyafrin reached Level 5 · Explorer'), 'new level title is celebrated: ' + lv.join(' / '));
+  check(!lv.some(t => /Pixel|Smith/.test(t)), 'someone who switched celebrations off is not announced');
+  await call(db, 1, 'arena_settings_set', { p: { celebrations: false } });
+  check((await call(db, 8, 'arena_feed', { p_after: 0 })).events.length === 0, 'owner switch: celebrations off for everyone');
+  await call(db, 1, 'arena_settings_set', { p: { celebrations: true } });
+  check(await fails_(asUser(db, uid(8), tx => tx.query('select * from arena_feed'))), 'feed table cannot be read directly');
 
   // rule change applies from now on only
   await call(db, 1, 'arena_rule_set', { p_key: 'payment_entered', p_xp: 40, p_active: true });

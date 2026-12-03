@@ -37,9 +37,18 @@ You are ranked once you have 3 working days with work in the week. Holidays, you
 - **Streak** = working days in a row with all your reports posted. Holidays and days off do not break it.
 - Levels are personal progress. They are not a job grade.
 
+## Little celebrations
+
+- Finish a mission: it ticks off.
+- Reach a new level: a gold badge pops up.
+- Move up the board: you see "▲ #5 → #4".
+- Come back after a break: "While you were away: +25 XP".
+- **When someone does something great** (work accepted, files delivered, a client brief confirmed, a new title, top 3 or #1 of the week), everyone gets a short "well done" pop-up, for example *"Velu's work was accepted in review"*. Your own wins are shown to the team the same way. Don't want that? **Arena tab → My leaderboard settings → untick "Celebrate my wins with the team".**
+
 ## What others can see
 
 - On the shared leaderboard: **only your board name, rank and points.**
+- In team pop-ups: your board name and the win (never your points, clients or money).
 - Your XP, level, streak, missions and score details are **private**.
 - You can hide yourself from the leaderboard or use a nickname: **Arena tab → My leaderboard settings.**
 

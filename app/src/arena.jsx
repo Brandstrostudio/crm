@@ -48,8 +48,9 @@ export function XpBurst({ amount, onDone }) {
 }
 
 // ------------------------------------------------------------------ compact status on each person's normal first screen
-export function ArenaStrip({ arena, setTab, setSheet }) {
+export function ArenaStrip({ arena, setTab, setSheet, fx }) {
   if (!arena || !arena.enabled) return null;
+  const rankUp = fx && fx.rankUp, ticking = (fx && fx.ticking) || [];
   const lv = L.levelOf(arena.xp_total), w = arena.week;
   const todo = (arena.missions || []).filter(m => !m.done).sort((a, b) => Number(b.urgent) - Number(a.urgent)).slice(0, 3);
   return (
@@ -58,7 +59,7 @@ export function ArenaStrip({ arena, setTab, setSheet }) {
         <div className="ar-tag">ARENA</div>
         {arena.competes && w && !w.provisional && w.score !== null ? <>
           <div className="ar-stat main"><b>{w.score}</b><span>league pts</span></div>
-          <div className="ar-stat"><b>{w.rank ? `#${w.rank}` : 'Private'}</b><span>{w.rank ? (gapLine(w) || 'this week') : 'not on the shared board'}</span></div>
+          <div className="ar-stat"><b>{w.rank ? `#${w.rank}` : 'Private'}{rankUp && <span className="ar-rankup" aria-label={`Moved up from ${rankUp.from} to ${rankUp.to}`}><Icon n="up" size={12} />#{rankUp.from}→#{rankUp.to}</span>}</b><span>{w.rank ? (gapLine(w) || 'this week') : 'not on the shared board'}</span></div>
         </> : arena.competes ? (
           <div className="ar-stat main"><b>{(w && w.detail && w.detail.eligible_days) || 0}/{(w && w.detail && w.detail.min_days) || 3}</b><span>working days to get ranked</span></div>
         ) : <div className="ar-stat main"><b>{arena.xp_week}</b><span>XP this week</span></div>}
@@ -66,16 +67,23 @@ export function ArenaStrip({ arena, setTab, setSheet }) {
         {arena.competes && <div className="ar-stat"><b><Icon n="flame" size={16} /> {arena.streak}</b><span>day streak</span></div>}
         <button className="ar-open" onClick={() => setTab('arena')}>Open Arena</button>
       </div>
-      {todo.length > 0 && <MissionList missions={todo} setTab={setTab} setSheet={setSheet} compact />}
+      {(todo.length > 0 || ticking.length > 0) && <MissionList missions={todo} ticking={ticking} setTab={setTab} setSheet={setSheet} compact />}
     </section>
   );
 }
 
-export function MissionList({ missions, setTab, setSheet, compact }) {
-  if (!missions.length) return <div className="fine">Nothing is due right now.</div>;
+export function MissionList({ missions, ticking = [], setTab, setSheet, compact }) {
+  const tk = new Set(ticking.map(m => m.key));
+  if (!missions.length && !ticking.length) return <div className="fine">Nothing is due right now.</div>;
   return (
     <div className={'ar-missions' + (compact ? ' compact' : '')}>
-      {missions.map(m => (
+      {ticking.map(m => (
+        <div key={'t' + m.key} className="ar-mission ticking" role="status" aria-label={`Done: ${m.title}`}>
+          <span className="ar-check" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5" /></svg></span>
+          <span className="ar-mt"><b>{m.title}</b>{m.sub && <small>{m.sub}</small>}</span>
+          {m.xp > 0 && <span className="ar-xp">Done!</span>}
+        </div>))}
+      {missions.filter(m => !tk.has(m.key)).map(m => (
         <button key={m.key} className={'ar-mission' + (m.done ? ' done' : '') + (m.urgent && !m.done ? ' urgent' : '')}
           onClick={() => { if (m.tab === 'projects' && m.project_id && setSheet) setSheet({ kind: 'project', id: m.project_id }); else setTab(m.tab); }}>
           <span className="ar-check" aria-hidden="true">{m.done ? <Icon n="check" size={14} /> : null}</span>
@@ -152,7 +160,7 @@ function Leaderboard({ arena }) {
       {!board && !err && <div className="ar-skel" aria-label="Loading" />}
       {board && !board.rows.length && <div className="empty">No ranks yet. People appear after {arena.week && arena.week.detail ? arena.week.detail.min_days : 3} working days of real work in the week.</div>}
       {board && board.rows.length > 0 && <>
-        <Podium rows={board.rows} isMe={isMe} />
+        <Podium key={week} rows={board.rows} isMe={isMe} />
         <ol className="ar-list">
           {board.rows.map((r, i) => <li key={i} className={isMe(r) ? 'ar-me' : ''}><span className="ar-rk">{r.rank}</span><span className="ar-nm">{r.displayName}</span><b>{r.leaguePoints}</b></li>)}
         </ol>
@@ -208,15 +216,16 @@ function History({ items }) {
 }
 
 function MySettings({ arena, act }) {
-  const [pub, setPub] = useState(arena.player.public), [alias, setAlias] = useState(arena.player.alias || ''), [msg, setMsg] = useState('');
-  const changed = pub !== arena.player.public || alias !== (arena.player.alias || '');
+  const [pub, setPub] = useState(arena.player.public), [alias, setAlias] = useState(arena.player.alias || ''), [msg, setMsg] = useState(''), [cel, setCel] = useState(arena.player.celebrate !== false);
+  const changed = pub !== arena.player.public || alias !== (arena.player.alias || '') || cel !== (arena.player.celebrate !== false);
   return (
     <div className="box">
       <h3>My leaderboard settings</h3>
       <label className="chk"><input type="checkbox" checked={pub} onChange={e => setPub(e.target.checked)} /> Show me on the shared leaderboard</label>
+      {arena.celebrations && <label className="chk"><input type="checkbox" checked={cel} onChange={e => setCel(e.target.checked)} /> Celebrate my wins with the team (a short pop-up for everyone)</label>}
       <Field label="Name on the board (optional)"><input type="text" maxLength={24} value={alias} onChange={e => setAlias(e.target.value)} placeholder={arena.name ? arena.name.split(' ')[0] : ''} /></Field>
-      <button className="btn save" disabled={!changed} onClick={() => act(() => api.arenaSetMe(pub, alias), 'Saved')}>Save</button>
-      <div className="fine">Others only ever see your board name, rank and points. Your XP, level, streak and score details stay private.</div>
+      <button className="btn save" disabled={!changed} onClick={() => act(() => api.arenaSetMe(pub, alias, cel), 'Saved')}>Save</button>
+      <div className="fine">Others only ever see your board name, rank and points{arena.celebrations ? ', plus a short "well done" pop-up when you reach a new title, move into the top 3, or your work is accepted' : ''}. Your XP, streak and score details stay private.</div>
       <h3 style={{ marginTop: 22 }}>Something looks wrong?</h3>
       <Field label="Ask the owner to check your points"><textarea rows={2} value={msg} onChange={e => setMsg(e.target.value)} placeholder="e.g. My Tuesday report is not counted" /></Field>
       <button className="btn upd" disabled={!msg.trim()} onClick={async () => { if (await act(() => api.arenaAppeal(arena.week_start, msg), 'Sent to the owner')) setMsg(''); }}>Send privately</button>
@@ -226,7 +235,7 @@ function MySettings({ arena, act }) {
 }
 
 // ------------------------------------------------------------------ the Arena tab
-export function ArenaView({ arena, role, act, say, setTab, setSheet, reloadArena }) {
+export function ArenaView({ arena, role, act, say, setTab, setSheet, reloadArena, fx }) {
   if (role === 'owner') return <div className="dash ar"><ArenaControl act={act} say={say} reloadArena={reloadArena} />{arena && arena.enabled && <><h2>Leaderboard</h2><Leaderboard arena={arena} /></>}</div>;
   if (!arena) return <div className="empty">Arena could not load. Your CRM work is not affected. <button className="lnk" onClick={reloadArena}>Try again</button></div>;
   if (!arena.enabled) return <div className="empty">Arena is switched off right now.</div>;
@@ -236,7 +245,7 @@ export function ArenaView({ arena, role, act, say, setTab, setSheet, reloadArena
       <section className="ar-hero">
         <div className="ar-hero-l"><div className="ar-kicker">BRANDSTRO ARENA</div><h2>Work. Compete. Grow. Beyond.</h2><small>Week of {fmtWeek(arena.week_start)} · your real work earns points</small></div>
         <div className="ar-hero-stats">
-          {arena.competes && <div><b>{w && !w.provisional && w.score !== null ? w.score : '—'}</b><span>League points</span><small>{rankLine(w)}{gapLine(w) ? ' · ' + gapLine(w) : ''}</small></div>}
+          {arena.competes && <div><b>{w && !w.provisional && w.score !== null ? w.score : '—'}{fx && fx.rankUp && <span className="ar-rankup"><Icon n="up" size={12} />#{fx.rankUp.from}→#{fx.rankUp.to}</span>}</b><span>League points</span><small>{rankLine(w)}{gapLine(w) ? ' · ' + gapLine(w) : ''}</small></div>}
           <div><b>Lv {lv.level}</b><span>{lv.title}</span><small>{lv.xp.toLocaleString('en-IN')} XP total</small></div>
           <div><b>+{arena.xp_today}</b><span>XP today</span><small>{arena.xp_week} this week</small></div>
           {arena.competes && <div><b>{arena.streak}</b><span>Day streak</span><small>working days in a row</small></div>}
@@ -246,14 +255,14 @@ export function ArenaView({ arena, role, act, say, setTab, setSheet, reloadArena
       <div className="ar-grid">
         <div>
           <h2>Today's missions</h2>
-          <div className="box"><MissionList missions={[...(arena.missions || [])].sort((a, b) => Number(a.done) - Number(b.done) || Number(b.urgent) - Number(a.urgent))} setTab={setTab} setSheet={setSheet} /></div>
+          <div className="box"><MissionList missions={[...(arena.missions || [])].sort((a, b) => Number(a.done) - Number(b.done) || Number(b.urgent) - Number(a.urgent))} ticking={(fx && fx.ticking) || []} setTab={setTab} setSheet={setSheet} /></div>
           {arena.competes && <><h2>My week</h2><ScoreExplained week={w} /></>}
         </div>
         <div><h2>Leaderboard</h2><Leaderboard arena={arena} /></div>
       </div>
       <div className="ar-grid">
         <div><LevelJourney xp={arena.xp_total} /><History items={arena.recent || []} /></div>
-        <div><MySettings key={arena.player.public + arena.player.alias} arena={arena} act={act} /></div>
+        <div><MySettings key={`${arena.player.public}${arena.player.alias}${arena.player.celebrate}`} arena={arena} act={act} /></div>
       </div>
     </div>
   );
@@ -302,12 +311,13 @@ export function ArenaControl({ act, reloadArena }) {
 
 function Settings({ s, run }) {
   const [on, setOn] = useState(s.enabled), [start, setStart] = useState(s.pilot_start ? new Date(new Date(s.pilot_start).getTime() + 19800000).toISOString().slice(0, 10) : '');
-  const [days, setDays] = useState(s.work_days), [min, setMin] = useState(s.min_days), [sla, setSla] = useState(s.assign_sla_hours), [note, setNote] = useState(s.min_note);
-  const save = () => run(() => api.arenaSettingsSet({ enabled: on, pilot_start: start ? `${start}T00:00:00+05:30` : '', work_days: days, min_days: Number(min), assign_sla_hours: Number(sla), min_note: Number(note) }), 'Arena settings saved');
+  const [days, setDays] = useState(s.work_days), [min, setMin] = useState(s.min_days), [sla, setSla] = useState(s.assign_sla_hours), [note, setNote] = useState(s.min_note), [cel, setCel] = useState(s.celebrations !== false);
+  const save = () => run(() => api.arenaSettingsSet({ enabled: on, pilot_start: start ? `${start}T00:00:00+05:30` : '', work_days: days, min_days: Number(min), assign_sla_hours: Number(sla), min_note: Number(note), celebrations: cel }), 'Arena settings saved');
   return (
     <div className="box">
       <h3>Settings</h3>
       <label className="chk"><input type="checkbox" checked={on} onChange={e => setOn(e.target.checked)} /> Arena switched on for the team</label>
+      <label className="chk"><input type="checkbox" checked={cel} onChange={e => setCel(e.target.checked)} /> Celebrate wins with the whole team (pop-ups in everyone's CRM)</label>
       <Field label="Pilot start (points count from this day)"><input type="date" value={start} onChange={e => setStart(e.target.value)} /></Field>
       <div className="lbl">Working days</div>
       <div className="chips">{DOW.map(([n, l]) => <button type="button" key={n} className={'chip2' + (days.includes(n) ? ' on' : '')} aria-pressed={days.includes(n)} onClick={() => setDays(d => d.includes(n) ? d.filter(x => x !== n) : [...d, n].sort())}>{l}</button>)}</div>
@@ -418,13 +428,76 @@ function RecentXp({ list, run }) {
   );
 }
 
-// remembers the last XP total so a save can show "+N XP"
-export function useXpGain(arena) {
-  const prev = useRef(null), [gain, setGain] = useState(0);
+// ------------------------------------------------------------------ effects: +XP, level up, rank up, missions ticking, "while you were away"
+// Works out what changed between two loads of my Arena status. Remembers (per person, on this device) the last XP seen,
+// level and rank, so a visit after time away can say what happened.
+export function useArenaFx(arena, uid, pushCard) {
+  const prev = useRef(null);
+  const [gain, setGain] = useState(0), [levelUp, setLevelUp] = useState(null), [rankUp, setRankUp] = useState(null), [ticking, setTicking] = useState([]);
   useEffect(() => {
-    const now = arena && arena.enabled ? Number(arena.xp_total) : null;
-    if (prev.current !== null && now !== null && now > prev.current) setGain(now - prev.current);
-    prev.current = now;
-  }, [arena]);
-  return [gain, () => setGain(0)];
+    if (!arena || !arena.enabled || !uid) { prev.current = null; return; }
+    const p = prev.current; prev.current = arena;
+    const k = n => `arena_${n}_${uid}`;
+    const get = n => { try { return localStorage.getItem(k(n)); } catch (e) { return null; } };
+    const set = (n, v) => { try { localStorage.setItem(k(n), String(v)); } catch (e) { /* private mode */ } };
+    const lv = L.levelOf(arena.xp_total).level;
+    if (p) {
+      const g = Number(arena.xp_total) - Number(p.xp_total); if (g > 0) setGain(g);
+      const plv = L.levelOf(p.xp_total).level; if (lv > plv) setLevelUp({ from: plv, to: lv });
+      const now = new Map((arena.missions || []).map(m => [m.key, m]));
+      const done = (p.missions || []).filter(m => !m.done && (!now.has(m.key) || now.get(m.key).done));
+      if (done.length) { setTicking(done.slice(0, 3)); setTimeout(() => setTicking([]), 1900); }
+    } else {
+      const seen = get('seen'), seenLv = Number(get('level')) || 0;
+      if (seen) {
+        const items = (arena.recent || []).filter(x => x.xp > 0 && Date.parse(x.at) > Date.parse(seen));
+        if (items.length) pushCard({ kind: 'away', icon: 'bolt', title: `While you were away: +${items.reduce((s, x) => s + x.xp, 0)} XP`, text: items.slice(0, 3).map(x => `${x.label} +${x.xp}`).join(' · ') });
+      }
+      if (seenLv && lv > seenLv) setLevelUp({ from: seenLv, to: lv });
+    }
+    const w = arena.week, rank = w && !w.provisional && w.public ? w.rank : null, was = Number(get('rank_' + arena.week_start)) || null;
+    if (rank && was && rank < was) {
+      setRankUp({ from: was, to: rank }); setTimeout(() => setRankUp(null), 9000);
+      pushCard({ kind: 'rank', icon: 'up', title: `You moved up: #${was} → #${rank}`, text: rank === 1 ? 'You are #1 this week!' : rank <= 3 ? 'You are on the podium this week' : 'Nice climb, keep going' });
+    }
+    if (rank) set('rank_' + arena.week_start, rank);
+    const newest = (arena.recent || [])[0]; set('seen', newest ? newest.at : new Date().toISOString());
+    set('level', lv);
+  }, [arena, uid]);   // eslint-disable-line
+  return { gain, clearGain: () => setGain(0), levelUp, clearLevelUp: () => setLevelUp(null), rankUp, ticking };
+}
+
+// Big but short: a new level. Tap or wait 4 seconds.
+export function LevelUp({ from, to, onDone }) {
+  const a = L.titleForLevel(from), b = L.titleForLevel(to);
+  useEffect(() => { const t = setTimeout(onDone, 4300); return () => clearTimeout(t); }, []);   // eslint-disable-line
+  return (
+    <div className="ar-lvup" role="status" aria-live="polite" onClick={onDone}>
+      <div className="ar-lvup-card">
+        <div className="ar-lvup-rays" aria-hidden="true" />
+        <div className="ar-lvup-badge">{to}</div>
+        <b>Level up!</b>
+        <span>{a !== b ? `${a} → ${b}` : `Level ${from} → Level ${to} · ${b}`}</span>
+        <small>Tap anywhere to close</small>
+      </div>
+    </div>
+  );
+}
+
+// Small cards that slide in at the top: team wins, my rank going up, what happened while I was away.
+export function FxCards({ cards, onClose }) {
+  return (
+    <div className="ar-cards" aria-live="polite">
+      {cards.map(c => <FxCard key={c.id} c={c} onClose={() => onClose(c.id)} />)}
+    </div>
+  );
+}
+function FxCard({ c, onClose }) {
+  useEffect(() => { const t = setTimeout(onClose, c.kind === 'away' ? 7000 : 5500); return () => clearTimeout(t); }, []);   // eslint-disable-line
+  return (
+    <button className={'ar-card ' + c.kind} onClick={onClose}>
+      <span className="ar-card-ic" aria-hidden="true"><Icon n={c.icon || 'star'} size={18} /></span>
+      <span className="ar-card-t"><b>{c.title}</b>{c.text && <small>{c.text}</small>}</span>
+    </button>
+  );
 }
