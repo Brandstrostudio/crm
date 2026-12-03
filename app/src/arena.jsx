@@ -1,0 +1,430 @@
+// Brandstro Arena: work. compete. grow. beyond.
+// Everything shown here is worked out in the database (arena.sql). Other people's data is limited to
+// display name, rank and league points; my own details come from arena_me; the owner's tools from arena_admin.
+import React, { useEffect, useState, useCallback, useRef } from 'react';
+import * as api from './api.js';
+import * as L from './logic.js';
+import { Icon, Field } from './ui.jsx';
+
+const pct = a => (a === null || a === undefined ? null : Math.round(Number(a) * 100));
+const initialsOf = s => (String(s || '?').trim().split(/\s+/).slice(0, 2).map(w => Array.from(w)[0] || '').join('') || '?').toUpperCase();
+const fmtWeek = ymd => { if (!ymd) return ''; const e = L.addDaysYmd(ymd, 6); return `${L.fmtDay(ymd).slice(4)} – ${L.fmtDay(e).slice(4)}`; };
+const ago = iso => { const m = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000)); return m < 60 ? `${m || 1} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
+const reducedMotion = () => typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+export const arenaTabFor = role => ({ designer: 'today', lead: 'assign', head: 'assign', crm: 'discovery' }[role]);
+
+// ------------------------------------------------------------------ small pieces
+function Bar({ value, gold }) {
+  const v = Math.max(0, Math.min(1, Number(value) || 0));
+  return <div className={'ar-bar' + (gold ? ' gold' : '')} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(v * 100)}><i style={{ width: `${v * 100}%` }} /></div>;
+}
+function rankLine(week) {
+  if (!week) return '';
+  if (week.provisional) { const d = week.detail || {}; return `Provisional · ${d.eligible_days || 0} of ${d.min_days || 3} working days so far`; }
+  if (!week.public) return 'Private · you are not on the shared board';
+  if (!week.rank) return 'Not ranked yet';
+  return `Rank #${week.rank} of ${week.ranked}`;
+}
+function gapLine(week) {
+  if (!week || week.provisional || !week.rank) return '';
+  if (week.rank === 1 && !week.gap_up) return week.ranked > 1 ? 'You lead this week' : '';
+  if (week.gap_up) return `${week.gap_up} pts to move up` + (week.gap_tie ? ` · ${week.gap_tie} to tie` : '');
+  return '';
+}
+
+// "+20 XP" after a save. Counts up unless the person prefers less motion. No sound.
+export function XpBurst({ amount, onDone }) {
+  const [shown, setShown] = useState(reducedMotion() ? amount : 0);
+  useEffect(() => {
+    let raf, t0;
+    if (!reducedMotion()) {
+      const step = t => { t0 = t0 || t; const k = Math.min(1, (t - t0) / 650); setShown(Math.round(amount * k)); if (k < 1) raf = requestAnimationFrame(step); };
+      raf = requestAnimationFrame(step);
+    }
+    const t = setTimeout(onDone, 2600);
+    return () => { cancelAnimationFrame(raf); clearTimeout(t); };
+  }, [amount]);   // eslint-disable-line
+  return <div className="ar-burst" role="status" aria-live="polite"><Icon n="bolt" /> +{shown} XP</div>;
+}
+
+// ------------------------------------------------------------------ compact status on each person's normal first screen
+export function ArenaStrip({ arena, setTab, setSheet }) {
+  if (!arena || !arena.enabled) return null;
+  const lv = L.levelOf(arena.xp_total), w = arena.week;
+  const todo = (arena.missions || []).filter(m => !m.done).sort((a, b) => Number(b.urgent) - Number(a.urgent)).slice(0, 3);
+  return (
+    <section className="ar-strip" aria-label="Your Arena progress">
+      <div className="ar-strip-top">
+        <div className="ar-tag">ARENA</div>
+        {arena.competes && w && !w.provisional && w.score !== null ? <>
+          <div className="ar-stat main"><b>{w.score}</b><span>league pts</span></div>
+          <div className="ar-stat"><b>{w.rank ? `#${w.rank}` : 'Private'}</b><span>{w.rank ? (gapLine(w) || 'this week') : 'not on the shared board'}</span></div>
+        </> : arena.competes ? (
+          <div className="ar-stat main"><b>{(w && w.detail && w.detail.eligible_days) || 0}/{(w && w.detail && w.detail.min_days) || 3}</b><span>working days to get ranked</span></div>
+        ) : <div className="ar-stat main"><b>{arena.xp_week}</b><span>XP this week</span></div>}
+        <div className="ar-stat lvl"><b>Lv {lv.level}</b><span>{lv.title}</span><Bar value={lv.progress} /></div>
+        {arena.competes && <div className="ar-stat"><b><Icon n="flame" size={16} /> {arena.streak}</b><span>day streak</span></div>}
+        <button className="ar-open" onClick={() => setTab('arena')}>Open Arena</button>
+      </div>
+      {todo.length > 0 && <MissionList missions={todo} setTab={setTab} setSheet={setSheet} compact />}
+    </section>
+  );
+}
+
+export function MissionList({ missions, setTab, setSheet, compact }) {
+  if (!missions.length) return <div className="fine">Nothing is due right now.</div>;
+  return (
+    <div className={'ar-missions' + (compact ? ' compact' : '')}>
+      {missions.map(m => (
+        <button key={m.key} className={'ar-mission' + (m.done ? ' done' : '') + (m.urgent && !m.done ? ' urgent' : '')}
+          onClick={() => { if (m.tab === 'projects' && m.project_id && setSheet) setSheet({ kind: 'project', id: m.project_id }); else setTab(m.tab); }}>
+          <span className="ar-check" aria-hidden="true">{m.done ? <Icon n="check" size={14} /> : null}</span>
+          <span className="ar-mt"><b>{m.title}</b>{m.sub && <small>{m.sub}</small>}</span>
+          {m.xp > 0 && <span className="ar-xp">{m.done ? 'Earned' : `+${m.xp} XP`}</span>}
+        </button>))}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ review queue (team lead / Creative Head / owner), shown on the Assign page
+export function ReviewQueue({ act }) {
+  const [list, setList] = useState(null), [openId, setOpenId] = useState(null), [note, setNote] = useState(''), [busy, setBusy] = useState(false);
+  const load = useCallback(() => api.arenaReviewQueue().then(setList).catch(() => setList([])), []);
+  useEffect(() => { load(); }, [load]);
+  if (!list || !list.length) return null;
+  const decide = async (id, accept) => {
+    setBusy(true);
+    const ok = await act(() => api.arenaReview(id, accept, note), accept ? 'Accepted' : 'Sent back to the designer');
+    setBusy(false); if (ok) { setOpenId(null); setNote(''); load(); }
+  };
+  return (<>
+    <h2>Waiting for your review <span className="ar-count">{list.length}</span></h2>
+    <div className="box ar-reviews">
+      {list.map(r => (
+        <div className="ar-rev" key={r.id}>
+          <div className="ar-rev-top"><div><b>{r.designer} · {r.client}</b><small>{r.stage} · {r.service} · sent {ago(r.submitted_at)}</small></div></div>
+          <div className="note">{r.note}</div>
+          {openId === r.id ? (<>
+            <Field label="What needs to change?"><textarea rows={2} value={note} onChange={e => setNote(e.target.value)} placeholder="Be specific, e.g. thicker strokes, try the green palette" /></Field>
+            <div className="ar-row2"><button className="btn ghost" disabled={busy} onClick={() => { setOpenId(null); setNote(''); }}>Cancel</button>
+              <button className="btn upd" disabled={busy || !note.trim()} onClick={() => decide(r.id, false)}>Send back</button></div>
+          </>) : (
+            <div className="ar-row2"><button className="btn ghost" disabled={busy} onClick={() => { setOpenId(r.id); setNote(''); }}>Send back</button>
+              <button className="btn save" style={{ marginTop: 0 }} disabled={busy} onClick={() => decide(r.id, true)}>Accept</button></div>)}
+        </div>))}
+    </div>
+  </>);
+}
+
+// ------------------------------------------------------------------ leaderboard
+function Podium({ rows, isMe }) {
+  const top = rows.filter(r => r.rank <= 3).slice(0, 3);
+  if (!top.length) return null;
+  const order = [top[1], top[0], top[2]];   // 2nd left, 1st centre, 3rd right
+  return (
+    <div className="ar-podium" role="list" aria-label="Top three this week">
+      {order.map((r, i) => r ? (
+        <div key={i} role="listitem" className={`ar-step p${r.rank === 1 ? 1 : i === 0 ? 2 : 3}${isMe(r) ? ' ar-me' : ''}`} aria-label={`Rank ${r.rank}: ${r.displayName}, ${r.leaguePoints} points`}>
+          {r.rank === 1 && <span className="ar-crown" aria-hidden="true"><Icon n="crown" size={22} /></span>}
+          <div className="ar-av">{initialsOf(r.displayName)}</div>
+          <b className="ar-pn">{r.displayName}{isMe(r) ? ' (you)' : ''}</b>
+          <span className="ar-pts">{r.leaguePoints}</span>
+          <div className="ar-block"><span>{r.rank}</span></div>
+        </div>) : <div key={i} className="ar-step empty" aria-hidden="true" />)}
+    </div>
+  );
+}
+
+function Leaderboard({ arena }) {
+  const [which, setWhich] = useState('this'), [board, setBoard] = useState(null), [err, setErr] = useState(''), [tick, setTick] = useState(0);
+  const thisWeek = arena.week_start || L.weekStart(L.todayIST()), lastWeek = L.addDaysYmd(thisWeek, -7);
+  const week = which === 'this' ? thisWeek : lastWeek;
+  useEffect(() => { setBoard(null); setErr(''); api.arenaBoard(week).then(setBoard).catch(e => setErr(e.message)); }, [week, arena.xp_total, tick]);
+  const mw = which === 'this' ? arena.week : null;
+  const isMe = r => !!(r && mw && mw.rank && r.rank === mw.rank && r.leaguePoints === mw.score && r.displayName === mw.display);
+  return (
+    <div className="ar-board">
+      <div className="ar-boardhead">
+        <div><h3>Weekly league</h3><small>{fmtWeek(week)}{board && board.final ? ' · final' : board ? ' · live' : ''}</small></div>
+        <div className="ar-seg" role="tablist">{[['this', 'This week'], ['last', 'Last week']].map(([k, l]) => <button key={k} role="tab" aria-selected={which === k} className={which === k ? 'on' : ''} onClick={() => setWhich(k)}>{l}</button>)}</div>
+      </div>
+      {err && <div className="warnbox">{err} <button className="lnk" onClick={() => setTick(t => t + 1)}>Try again</button></div>}
+      {!board && !err && <div className="ar-skel" aria-label="Loading" />}
+      {board && !board.rows.length && <div className="empty">No ranks yet. People appear after {arena.week && arena.week.detail ? arena.week.detail.min_days : 3} working days of real work in the week.</div>}
+      {board && board.rows.length > 0 && <>
+        <Podium rows={board.rows} isMe={isMe} />
+        <ol className="ar-list">
+          {board.rows.map((r, i) => <li key={i} className={isMe(r) ? 'ar-me' : ''}><span className="ar-rk">{r.rank}</span><span className="ar-nm">{r.displayName}</span><b>{r.leaguePoints}</b></li>)}
+        </ol>
+        <div className="fine">Shared board shows only name, rank and points. Ties share a rank. Updated {ago(board.computed_at)}.</div>
+      </>}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ my score, explained
+function ScoreExplained({ week }) {
+  if (!week || !week.detail) return null;
+  const d = week.detail;
+  const rows = [
+    ['CRM updates', d.updates, `${d.updates.reports_done || 0} of ${d.updates.reports_due || 0} reports on working days`],
+    ['Work on time', d.work, 'Your projects in team stages that are not late (client waiting is not counted)'],
+    ['Quality', d.quality, d.quality.reviewed ? `${d.quality.accepted} of ${d.quality.reviewed} reviews accepted` : 'No reviews decided yet'],
+    ['Teamwork', d.teamwork, 'Not measured yet']];
+  return (
+    <div className="box ar-explain">
+      <h3>How your points are worked out</h3>
+      <p className="fine" style={{ marginTop: 4 }}>Points = 1000 × your completion in each part that applies to you. Doing your own work fully counts the same whether you have 2 projects or 7.</p>
+      {rows.map(([name, c, help]) => (
+        <div className="ar-cat" key={name}>
+          <div className="ar-cat-top"><b>{name}</b><span>{c.weight}%</span><b className="ar-cat-v">{pct(c.attainment) === null ? 'Not counted' : pct(c.attainment) + '%'}</b></div>
+          <Bar value={c.attainment} /><small>{help}</small>
+        </div>))}
+      <div className="fine">{week.provisional ? `Provisional until you have ${d.min_days} working days with work due this week (${d.eligible_days} so far).` : `Based on ${d.eligible_days} working days this week.`} Holidays, days off and days with nothing due are skipped.</div>
+    </div>
+  );
+}
+
+function LevelJourney({ xp }) {
+  const lv = L.levelOf(xp);
+  return (
+    <div className="box ar-journey">
+      <h3>Level journey</h3>
+      <div className="ar-lvhead"><div className="ar-lvbadge">{lv.level}</div><div><b>{lv.title}</b><small>{lv.xp.toLocaleString('en-IN')} XP{lv.next !== null ? ` · ${lv.toNext.toLocaleString('en-IN')} XP to level ${lv.level + 1}` : ' · top level reached'}</small><Bar value={lv.progress} gold /></div></div>
+      <div className="ar-titles">{L.LEVEL_TITLES.map(([l, t]) => <span key={l} className={lv.level >= l ? 'on' : ''}>{t}<small>Lv {l} · {L.LEVELS[l - 1].toLocaleString('en-IN')} XP</small></span>)}</div>
+      <div className="fine">Levels are personal progress only. They never reset and are not a job grade.</div>
+    </div>
+  );
+}
+
+function History({ items }) {
+  return (
+    <div className="box">
+      <h3>My XP history</h3>
+      {!items.length && <div className="fine">No points yet. They appear here as soon as your work is saved.</div>}
+      {items.map((x, i) => <div className="att" key={i}><div><b>{x.label}</b><small className="dim">{x.project ? x.project + ' · ' : ''}{ago(x.at)}{x.note ? ' · ' + x.note : ''}</small></div><b className={x.xp < 0 ? 'ar-neg' : 'ar-pos'}>{x.xp > 0 ? '+' : ''}{x.xp}</b></div>)}
+    </div>
+  );
+}
+
+function MySettings({ arena, act }) {
+  const [pub, setPub] = useState(arena.player.public), [alias, setAlias] = useState(arena.player.alias || ''), [msg, setMsg] = useState('');
+  const changed = pub !== arena.player.public || alias !== (arena.player.alias || '');
+  return (
+    <div className="box">
+      <h3>My leaderboard settings</h3>
+      <label className="chk"><input type="checkbox" checked={pub} onChange={e => setPub(e.target.checked)} /> Show me on the shared leaderboard</label>
+      <Field label="Name on the board (optional)"><input type="text" maxLength={24} value={alias} onChange={e => setAlias(e.target.value)} placeholder={arena.name ? arena.name.split(' ')[0] : ''} /></Field>
+      <button className="btn save" disabled={!changed} onClick={() => act(() => api.arenaSetMe(pub, alias), 'Saved')}>Save</button>
+      <div className="fine">Others only ever see your board name, rank and points. Your XP, level, streak and score details stay private.</div>
+      <h3 style={{ marginTop: 22 }}>Something looks wrong?</h3>
+      <Field label="Ask the owner to check your points"><textarea rows={2} value={msg} onChange={e => setMsg(e.target.value)} placeholder="e.g. My Tuesday report is not counted" /></Field>
+      <button className="btn upd" disabled={!msg.trim()} onClick={async () => { if (await act(() => api.arenaAppeal(arena.week_start, msg), 'Sent to the owner')) setMsg(''); }}>Send privately</button>
+      {(arena.appeals || []).map(a => <div className="fine" key={a.id}>{L.fmtDay(String(a.created_at).slice(0, 10))}: {a.message} — {a.status === 'open' ? 'waiting' : (a.status === 'fixed' ? 'fixed' : 'checked, no change')}{a.answer ? ` (${a.answer})` : ''}</div>)}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ the Arena tab
+export function ArenaView({ arena, role, act, say, setTab, setSheet, reloadArena }) {
+  if (role === 'owner') return <div className="dash ar"><ArenaControl act={act} say={say} reloadArena={reloadArena} />{arena && arena.enabled && <><h2>Leaderboard</h2><Leaderboard arena={arena} /></>}</div>;
+  if (!arena) return <div className="empty">Arena could not load. Your CRM work is not affected. <button className="lnk" onClick={reloadArena}>Try again</button></div>;
+  if (!arena.enabled) return <div className="empty">Arena is switched off right now.</div>;
+  const lv = L.levelOf(arena.xp_total), w = arena.week;
+  return (
+    <div className="dash ar">
+      <section className="ar-hero">
+        <div className="ar-hero-l"><div className="ar-kicker">BRANDSTRO ARENA</div><h2>Work. Compete. Grow. Beyond.</h2><small>Week of {fmtWeek(arena.week_start)} · your real work earns points</small></div>
+        <div className="ar-hero-stats">
+          {arena.competes && <div><b>{w && !w.provisional && w.score !== null ? w.score : '—'}</b><span>League points</span><small>{rankLine(w)}{gapLine(w) ? ' · ' + gapLine(w) : ''}</small></div>}
+          <div><b>Lv {lv.level}</b><span>{lv.title}</span><small>{lv.xp.toLocaleString('en-IN')} XP total</small></div>
+          <div><b>+{arena.xp_today}</b><span>XP today</span><small>{arena.xp_week} this week</small></div>
+          {arena.competes && <div><b>{arena.streak}</b><span>Day streak</span><small>working days in a row</small></div>}
+        </div>
+      </section>
+      {!arena.competes && <div className="box fine" style={{ marginTop: 14 }}>Your role has personal progress in this first version: XP, levels and missions. The weekly league is for designers and team leads for now.</div>}
+      <div className="ar-grid">
+        <div>
+          <h2>Today's missions</h2>
+          <div className="box"><MissionList missions={[...(arena.missions || [])].sort((a, b) => Number(a.done) - Number(b.done) || Number(b.urgent) - Number(a.urgent))} setTab={setTab} setSheet={setSheet} /></div>
+          {arena.competes && <><h2>My week</h2><ScoreExplained week={w} /></>}
+        </div>
+        <div><h2>Leaderboard</h2><Leaderboard arena={arena} /></div>
+      </div>
+      <div className="ar-grid">
+        <div><LevelJourney xp={arena.xp_total} /><History items={arena.recent || []} /></div>
+        <div><MySettings key={arena.player.public + arena.player.alias} arena={arena} act={act} /></div>
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ owner: Arena Control Center
+const DOW = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [7, 'Sun']];
+const ROLE = { designer: 'Designer', lead: 'Team Lead', head: 'Creative Head', crm: 'Client Manager', owner: 'Founder', sales: 'Sales', hr: 'HR' };
+
+export function ArenaControl({ act, reloadArena }) {
+  const [a, setA] = useState(null), [err, setErr] = useState('');
+  const load = useCallback(() => api.arenaAdmin().then(x => { setA(x); setErr(''); }).catch(e => setErr(e.message)), []);
+  useEffect(() => { load(); }, [load]);
+  const run = async (fn, msg) => { const ok = await act(fn, msg); if (ok) { await load(); reloadArena && reloadArena(); } return ok; };
+  if (err) return <div className="warnbox">{err} <button className="lnk" onClick={load}>Try again</button></div>;
+  if (!a) return <div className="ar-skel" aria-label="Loading" />;
+  const s = a.settings, ad = a.adoption;
+  const rate = ad.reports_due ? Math.round(ad.reports_done / ad.reports_due * 100) : null;
+  return (
+    <>
+      <section className="ar-hero owner">
+        <div className="ar-hero-l"><div className="ar-kicker">ARENA CONTROL CENTER</div><h2>{s.enabled ? 'Arena is ON' : 'Arena is OFF'}</h2><small>{s.pilot_start ? `Pilot started ${L.fmtDay(L.todayIST(new Date(s.pilot_start).getTime()))}` : 'Set a pilot start date, then switch on'} · only you see this page</small></div>
+        <div className="ar-hero-stats">
+          <div><b>{rate === null ? '—' : rate + '%'}</b><span>Reports done</span><small>{ad.reports_done} of {ad.reports_due} due this week</small></div>
+          <div><b>{ad.reviews_waiting}</b><span>Reviews waiting</span><small>{ad.accepted_week} of {ad.reviews_week} accepted this week</small></div>
+          <div><b>{ad.xp_week}</b><span>XP this week</span><small>all people</small></div>
+          <div><b>{a.errors}</b><span>Processing errors</span><small>last 7 days</small></div>
+        </div>
+      </section>
+      <div className="ar-grid">
+        <div><Settings s={s} run={run} /><Rules rules={a.rules} run={run} /></div>
+        <div><Players players={a.players} run={run} /><DaysOff list={a.days_off} players={a.players} run={run} /></div>
+      </div>
+      <div className="ar-grid">
+        <div><Appeals list={a.appeals} run={run} /></div>
+        <div><RecentXp list={a.recent_xp} run={run} />
+          <div className="box"><h3>Fix missed points</h3><p className="fine" style={{ marginTop: 4 }}>Goes through every CRM action since the pilot start and adds any points that were missed. Safe to run again; nothing is ever given twice.</p>
+            <button className="btn ghost" onClick={() => run(() => api.arenaReconcile().then(n => `${n} missed point entr${n === 1 ? 'y' : 'ies'} added`), 'Checked')}>Check now</button>
+            {a.audit.length > 0 && <><div className="lbl">Recent changes</div>{a.audit.slice(0, 8).map((x, i) => <div className="fine" key={i}>{ago(x.at)} · {x.name || '—'} · {x.action}</div>)}</>}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function Settings({ s, run }) {
+  const [on, setOn] = useState(s.enabled), [start, setStart] = useState(s.pilot_start ? new Date(new Date(s.pilot_start).getTime() + 19800000).toISOString().slice(0, 10) : '');
+  const [days, setDays] = useState(s.work_days), [min, setMin] = useState(s.min_days), [sla, setSla] = useState(s.assign_sla_hours), [note, setNote] = useState(s.min_note);
+  const save = () => run(() => api.arenaSettingsSet({ enabled: on, pilot_start: start ? `${start}T00:00:00+05:30` : '', work_days: days, min_days: Number(min), assign_sla_hours: Number(sla), min_note: Number(note) }), 'Arena settings saved');
+  return (
+    <div className="box">
+      <h3>Settings</h3>
+      <label className="chk"><input type="checkbox" checked={on} onChange={e => setOn(e.target.checked)} /> Arena switched on for the team</label>
+      <Field label="Pilot start (points count from this day)"><input type="date" value={start} onChange={e => setStart(e.target.value)} /></Field>
+      <div className="lbl">Working days</div>
+      <div className="chips">{DOW.map(([n, l]) => <button type="button" key={n} className={'chip2' + (days.includes(n) ? ' on' : '')} aria-pressed={days.includes(n)} onClick={() => setDays(d => d.includes(n) ? d.filter(x => x !== n) : [...d, n].sort())}>{l}</button>)}</div>
+      <div className="ar-row3">
+        <Field label="Days before ranked"><input type="number" min={1} max={7} value={min} onChange={e => setMin(e.target.value)} /></Field>
+        <Field label="Assign within (hours)"><input type="number" min={1} value={sla} onChange={e => setSla(e.target.value)} /></Field>
+        <Field label="Report min. letters"><input type="number" min={1} value={note} onChange={e => setNote(e.target.value)} /></Field>
+      </div>
+      <button className="btn save" disabled={on && !start} onClick={save}>Save settings</button>
+      {on && !start && <div className="fine">Choose a pilot start date to switch Arena on.</div>}
+    </div>
+  );
+}
+
+function Rules({ rules, run }) {
+  const [edit, setEdit] = useState({});
+  return (
+    <div className="box">
+      <h3>Point rules</h3>
+      <p className="fine" style={{ marginTop: 4 }}>A change applies from now on. Points already earned keep their old value.</p>
+      <table className="t ar-rules"><thead><tr><th>Action</th><th>Who</th><th>XP</th><th>On</th><th /></tr></thead><tbody>
+        {rules.map(r => { const e = edit[r.key] || { xp: r.xp, active: r.active }; const dirty = Number(e.xp) !== r.xp || e.active !== r.active;
+          return <tr key={r.key}><td>{r.label}{r.daily_cap ? <div className="dim">max {r.daily_cap} a day</div> : null}</td><td>{r.roles.map(x => ROLE[x] || x).join(', ')}</td>
+            <td><input aria-label={`XP for ${r.label}`} type="number" min={0} max={500} value={e.xp} onChange={ev => setEdit({ ...edit, [r.key]: { ...e, xp: ev.target.value } })} /></td>
+            <td><input aria-label={`${r.label} on`} type="checkbox" checked={e.active} onChange={ev => setEdit({ ...edit, [r.key]: { ...e, active: ev.target.checked } })} /></td>
+            <td>{dirty && <button className="btn small upd" onClick={() => run(() => api.arenaRuleSet(r.key, e.xp, e.active), 'Rule updated')}>Save</button>}</td></tr>; })}
+      </tbody></table>
+    </div>
+  );
+}
+
+function Players({ players, run }) {
+  const [open, setOpen] = useState(null);
+  const list = players.filter(p => p.role !== 'owner');
+  return (
+    <div className="box">
+      <h3>People</h3>
+      <table className="t"><thead><tr><th>Person</th><th>Week</th><th>XP week</th><th>XP total</th><th>In</th></tr></thead><tbody>
+        {list.map(p => { const w = p.week; return (<React.Fragment key={p.id}>
+          <tr className="tap" onClick={() => setOpen(open === p.id ? null : p.id)}>
+            <td><b>{p.name}</b><div className="dim">{ROLE[p.role] || p.role}{!p.public ? ' · private' : ''}{p.alias ? ` · "${p.alias}"` : ''}</div></td>
+            <td>{w ? (w.provisional ? <span className="dim">prov.</span> : <>{w.score}{w.rank ? <span className="dim"> #{w.rank}</span> : ''}</>) : <span className="dim">—</span>}</td>
+            <td>{p.xp_week}</td><td>{p.xp_total}</td>
+            <td onClick={e => e.stopPropagation()}><input type="checkbox" aria-label={`${p.name} takes part`} checked={!p.excluded} onChange={e => run(() => api.arenaPlayerSet(p.id, !e.target.checked), e.target.checked ? 'Added to Arena' : 'Left out of Arena')} /></td>
+          </tr>
+          {open === p.id && w && w.detail && <tr><td colSpan={5}><div className="ar-mini">{[['Updates', w.detail.updates], ['On time', w.detail.work], ['Quality', w.detail.quality]].map(([n, c]) => <span key={n}>{n}: <b>{pct(c.attainment) === null ? 'n/a' : pct(c.attainment) + '%'}</b></span>)}<span>Days: <b>{w.detail.eligible_days}</b></span></div></td></tr>}
+        </React.Fragment>); })}
+      </tbody></table>
+      <div className="fine">Tap a person to see how their week is worked out. Founder, Sales and HR logins are left out by default.</div>
+    </div>
+  );
+}
+
+function DaysOff({ list, players, run }) {
+  const [day, setDay] = useState(''), [who, setWho] = useState(''), [note, setNote] = useState('');
+  return (
+    <div className="box">
+      <h3>Holidays and days off</h3>
+      <p className="fine" style={{ marginTop: 4 }}>These days are skipped: no report is expected and streaks do not break. No reasons are stored.</p>
+      <div className="ar-row3">
+        <Field label="Date"><input type="date" value={day} onChange={e => setDay(e.target.value)} /></Field>
+        <Field label="Who"><select value={who} onChange={e => setWho(e.target.value)}><option value="">Everyone (holiday)</option>{players.filter(p => ['designer', 'lead', 'head', 'crm'].includes(p.role)).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>
+        <Field label="Label"><input type="text" maxLength={40} value={note} onChange={e => setNote(e.target.value)} placeholder="e.g. Pongal" /></Field>
+      </div>
+      <button className="btn upd" disabled={!day} onClick={async () => { if (await run(() => api.arenaDayOff(day, who, note, false), 'Added')) { setDay(''); setNote(''); } }}>Add</button>
+      {list.map(o => <div className="att" key={o.id}><div><b>{L.fmtDay(o.day)}</b><small className="dim">{o.name || 'Everyone'}{o.note ? ' · ' + o.note : ''}</small></div>
+        <button className="lnk" onClick={() => run(() => api.arenaDayOff(o.day, players.find(p => p.name === o.name)?.id || null, '', true), 'Removed')}>Remove</button></div>)}
+    </div>
+  );
+}
+
+function Appeals({ list, run }) {
+  const [ans, setAns] = useState({});
+  const open = list.filter(x => x.status === 'open');
+  return (
+    <div className="box">
+      <h3>Score checks asked {open.length > 0 && <span className="ar-count">{open.length}</span>}</h3>
+      {!list.length && <div className="fine">Nobody has asked for a check.</div>}
+      {list.map(x => (
+        <div className="ar-appeal" key={x.id}>
+          <b>{x.name}</b><small className="dim"> · {ago(x.created_at)}</small>
+          <div className="note">{x.message}</div>
+          {x.status === 'open' ? (<>
+            <input type="text" value={ans[x.id] || ''} onChange={e => setAns({ ...ans, [x.id]: e.target.value })} placeholder="Short answer for them" />
+            <div className="ar-row2"><button className="btn ghost" onClick={() => run(() => api.arenaAppealAnswer(x.id, 'no_change', ans[x.id]), 'Answered')}>Checked, no change</button>
+              <button className="btn upd" onClick={() => run(() => api.arenaAppealAnswer(x.id, 'fixed', ans[x.id]), 'Answered')}>Fixed</button></div>
+          </>) : <div className="fine">{x.status === 'fixed' ? 'Fixed' : 'No change'}{x.answer ? ': ' + x.answer : ''}</div>}
+        </div>))}
+    </div>
+  );
+}
+
+function RecentXp({ list, run }) {
+  const [why, setWhy] = useState({}), [open, setOpen] = useState(null);
+  return (
+    <div className="box">
+      <h3>Latest points</h3>
+      {!list.length && <div className="fine">No points yet.</div>}
+      {list.slice(0, 15).map(x => (
+        <div key={x.id}>
+          <div className="att"><div><b>{x.name}: {x.rule.replace(/_/g, ' ')}</b><small className="dim">{ago(x.at)}{x.note ? ' · ' + x.note : ''}{x.reversed ? ' · corrected' : ''}</small></div>
+            <b className={x.xp < 0 ? 'ar-neg' : 'ar-pos'}>{x.xp > 0 ? '+' : ''}{x.xp}</b>
+            {x.kind === 'award' && !x.reversed && <button className="lnk" onClick={() => setOpen(open === x.id ? null : x.id)}>Correct</button>}</div>
+          {open === x.id && <div className="ar-row2"><input type="text" value={why[x.id] || ''} onChange={e => setWhy({ ...why, [x.id]: e.target.value })} placeholder="Reason (they will see it)" />
+            <button className="btn upd" disabled={!(why[x.id] || '').trim()} onClick={() => run(() => api.arenaXpReverse(x.id, why[x.id]), 'Points corrected')}>Take back</button></div>}
+        </div>))}
+    </div>
+  );
+}
+
+// remembers the last XP total so a save can show "+N XP"
+export function useXpGain(arena) {
+  const prev = useRef(null), [gain, setGain] = useState(0);
+  useEffect(() => {
+    const now = arena && arena.enabled ? Number(arena.xp_total) : null;
+    if (prev.current !== null && now !== null && now > prev.current) setGain(now - prev.current);
+    prev.current = now;
+  }, [arena]);
+  return [gain, () => setGain(0)];
+}

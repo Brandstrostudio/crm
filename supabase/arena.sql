@@ -557,13 +557,13 @@ begin
     if mine.rank is not null then
       select min(r.score) into nxt from jsonb_to_recordset(allr) as r(person uuid, score int, provisional boolean, rank int, detail jsonb) where r.rank is not null and r.score > mine.score;
     end if;
-    wkj := jsonb_build_object('score', mine.score, 'provisional', coalesce(mine.provisional, true), 'rank', mine.rank, 'ranked', ranked,
+    wkj := jsonb_build_object('display', coalesce(nullif(trim(pl.alias), ''), split_part(pr.name, ' ', 1)), 'score', mine.score, 'provisional', coalesce(mine.provisional, true), 'rank', mine.rank, 'ranked', ranked,
               'public', coalesce(pl.public, true), 'gap_up', case when nxt is not null then nxt - mine.score + 1 end, 'gap_tie', case when nxt is not null then nxt - mine.score end,
               'detail', mine.detail);
   end if;
 
   return jsonb_build_object(
-    'enabled', true, 'role', pr.role, 'name', pr.name, 'pilot_start', s.pilot_start, 'today', t, 'week_start', wk,
+    'enabled', true, 'role', pr.role, 'name', pr.name, 'pilot_start', s.pilot_start, 'today', t, 'week_start', wk, 'min_note', s.min_note,
     'competes', cohort,
     'player', jsonb_build_object('public', coalesce(pl.public, true), 'alias', coalesce(pl.alias, ''), 'excluded', coalesce(pl.excluded, false)),
     'xp_total', (select coalesce(sum(xp), 0) from arena_xp where person = me),

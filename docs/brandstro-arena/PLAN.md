@@ -1,6 +1,8 @@
 # Brandstro Arena — Plan (before building)
 
-_3 December 2026. Based on the Arena master prompt, `BRANDSTRO_BRAIN.md` and a read of this repository. Nothing below is built yet._
+_3 December 2026. Based on the Arena master prompt, `BRANDSTRO_BRAIN.md` and a read of this repository._
+
+**Status (3 Dec 2026): Phase 1 is built and tested locally on branch `feature/brandstro-arena`. Not on the live database or site yet.** Defaults used (owner can change them in the Control Center): Designers + Team Leads compete; Mon–Sat; team leads, Creative Head and owner accept reviews; real first names with opt-out/alias; effort Logo 1 / Packaging 2 / Brand Identity 3 / Other 1. See `README.md`.
 
 ## 1. What I checked (Phase 0, first pass)
 

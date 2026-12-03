@@ -1,0 +1,134 @@
+/* ==========================================================================
+   Brandstro Arena. Same navy / violet / volt language as the CRM; restrained gold only for the podium and levels.
+   ========================================================================== */
+:root{--gold:#c9a23a;--gold2:#e9cf7a;--gold-ink:#5a4410;--silver:#b8bccb;--bronze:#c08457}
+
+/* ---------- compact status strip on each person's first screen ---------- */
+.ar-strip{margin:6px 16px 10px;background:#fff;border-radius:24px;padding:12px;box-shadow:var(--shadow)}
+.ar-strip-top{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.ar-tag{background:var(--navy);color:var(--volt);font-weight:800;font-size:11px;letter-spacing:1.6px;border-radius:999px;padding:7px 11px}
+.ar-stat{display:flex;flex-direction:column;min-width:0;padding:2px 10px 2px 0;border-right:1px solid var(--line)}
+.ar-stat:last-of-type{border-right:0}
+.ar-stat b{font-size:19px;line-height:1.1;display:flex;align-items:center;gap:4px;color:var(--ink);font-variant-numeric:tabular-nums}
+.ar-stat span{font-size:11.5px;color:var(--mut);font-weight:600;overflow-wrap:anywhere}
+.ar-stat.main b{font-size:24px;color:var(--violet2)}
+.ar-stat.lvl{min-width:110px}
+.ar-stat .ar-bar{margin-top:5px}
+.ar-stat svg{color:#e8590c}
+.ar-open{margin-left:auto;border:0;border-radius:999px;background:var(--violet);color:#fff;font-weight:700;font-size:13.5px;padding:10px 16px;box-shadow:0 8px 18px rgba(91,75,224,.3)}
+@media(max-width:600px){.ar-stat{border-right:0}.ar-open{width:100%;margin-left:0}}
+
+/* ---------- progress bars ---------- */
+.ar-bar{height:7px;border-radius:999px;background:#ecebf8;overflow:hidden;width:100%}
+.ar-bar i{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,var(--violet),#8f7ff0);transition:width .5s ease}
+.ar-bar.gold i{background:linear-gradient(90deg,var(--gold),var(--gold2))}
+
+/* ---------- missions ---------- */
+.ar-missions{display:flex;flex-direction:column;gap:6px}
+.ar-missions.compact{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+.ar-mission{display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:0;background:var(--soft);border-radius:16px;padding:10px 12px;font:inherit;color:var(--ink);cursor:pointer;min-width:0}
+.ar-mission:hover{background:#ecebfa}
+.ar-mission.urgent{background:#f2f0ff;box-shadow:inset 3px 0 0 var(--violet)}
+.ar-mission.done{opacity:.72}
+.ar-check{flex:none;width:22px;height:22px;border-radius:50%;border:2px solid #c9c4ee;display:flex;align-items:center;justify-content:center;color:#fff}
+.ar-mission.done .ar-check{background:var(--green);border-color:var(--green)}
+.ar-mt{flex:1 1 auto;min-width:0}
+.ar-mt b{display:block;font-size:13.5px;overflow-wrap:anywhere}
+.ar-mt small{display:block;color:var(--mut);font-size:12px;overflow-wrap:anywhere}
+.ar-xp{flex:none;font-weight:800;font-size:12px;color:var(--navy);background:var(--volt);border-radius:999px;padding:4px 9px;white-space:nowrap}
+.ar-mission.done .ar-xp{background:#dcf7e6;color:#15803d}
+
+/* ---------- hero band (Arena tab) ---------- */
+.ar-hero{margin-top:8px;background:radial-gradient(120% 140% at 100% 0,#3a2fb0 0,transparent 55%),linear-gradient(160deg,#1c1655,var(--navy2));color:#fff;border-radius:30px;padding:20px;display:grid;gap:16px;box-shadow:0 18px 40px rgba(19,14,61,.32)}
+.ar-kicker{font-size:11px;font-weight:800;letter-spacing:2.2px;color:var(--volt)}
+.ar-hero h2{margin:6px 0 4px;font-size:24px;letter-spacing:-.5px;color:#fff}
+.ar-hero small{color:#bdb7ee;font-size:12.5px}
+.ar-hero-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.ar-hero-stats>div{background:rgba(255,255,255,.07);border-radius:20px;padding:12px 14px;display:flex;flex-direction:column;min-width:0}
+.ar-hero-stats b{font-size:26px;line-height:1.1;font-variant-numeric:tabular-nums}
+.ar-hero-stats span{font-size:12.5px;font-weight:700;color:#e6e3ff}
+.ar-hero-stats small{font-size:11.5px;overflow-wrap:anywhere}
+@media(min-width:900px){.ar-hero{grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);align-items:center;padding:24px 26px}.ar-hero-stats{grid-template-columns:repeat(4,minmax(0,1fr))}}
+
+.ar h3{margin:0 0 10px;font-size:15.5px;letter-spacing:-.1px}
+.ar .box{margin-bottom:14px}
+.ar-grid{display:grid;gap:0 18px}
+@media(min-width:1100px){.ar-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+.ar-count{display:inline-block;background:var(--violet);color:#fff;font-size:12px;border-radius:999px;padding:2px 9px;margin-left:6px;vertical-align:middle}
+
+/* ---------- leaderboard ---------- */
+.ar-board{background:#fff;border-radius:24px;padding:16px;box-shadow:var(--shadow);margin-bottom:14px}
+.ar-boardhead{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap}
+.ar-boardhead h3{margin:0}.ar-boardhead small{color:var(--mut);font-size:12px}
+.ar-seg{display:flex;background:var(--soft);border-radius:999px;padding:3px}
+.ar-seg button{border:0;background:transparent;border-radius:999px;padding:7px 12px;font-size:12.5px;font-weight:700;color:var(--mut)}
+.ar-seg button.on{background:var(--navy);color:#fff}
+.ar-podium{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:end;gap:8px;margin:18px 0 6px}
+.ar-step{display:flex;flex-direction:column;align-items:center;text-align:center;min-width:0;position:relative}
+.ar-step.empty{visibility:hidden}
+.ar-crown{color:var(--gold);margin-bottom:-2px}
+.ar-av{width:52px;height:52px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;color:var(--navy);background:#f1effb;border:3px solid var(--silver)}
+.ar-step.p1 .ar-av{width:62px;height:62px;border-color:var(--gold);background:linear-gradient(145deg,#fff7dc,#f4e3a6);box-shadow:0 8px 20px rgba(201,162,58,.35)}
+.ar-step.p3 .ar-av{border-color:var(--bronze)}
+.ar-step.ar-me .ar-av{outline:3px solid var(--volt);outline-offset:2px}
+.ar-pn{font-size:13px;margin-top:6px;max-width:100%;overflow-wrap:anywhere}
+.ar-pts{font-size:12.5px;font-weight:800;color:var(--violet2);font-variant-numeric:tabular-nums}
+.ar-block{width:100%;margin-top:8px;border-radius:16px 16px 6px 6px;display:flex;align-items:flex-start;justify-content:center;padding-top:8px;font-weight:900;font-size:20px}
+.ar-step.p1 .ar-block{height:96px;background:linear-gradient(180deg,var(--gold2),var(--gold));color:var(--gold-ink)}
+.ar-step.p2 .ar-block{height:72px;background:linear-gradient(180deg,#e4e6ee,var(--silver));color:#3d4152}
+.ar-step.p3 .ar-block{height:56px;background:linear-gradient(180deg,#e7c3a5,var(--bronze));color:#4e2c12}
+.ar-list{list-style:none;margin:10px 0 0;padding:0}
+.ar-list li{display:flex;align-items:center;gap:12px;padding:10px 6px;border-bottom:1px solid #f0f0f8;font-size:14px}
+.ar-list li:last-child{border-bottom:0}
+.ar-list li.ar-me{background:#f6f9d9;border-radius:12px}
+.ar-rk{width:26px;text-align:center;font-weight:800;color:var(--mut)}
+.ar-nm{flex:1;min-width:0;overflow-wrap:anywhere}
+.ar-list b{font-variant-numeric:tabular-nums}
+.ar-skel{height:180px;border-radius:24px;background:linear-gradient(90deg,#f1f0fa,#e8e6f7,#f1f0fa);background-size:200% 100%;animation:ar-sh 1.4s infinite}
+@keyframes ar-sh{to{background-position:-200% 0}}
+
+/* ---------- my score explained, journey ---------- */
+.ar-cat{margin-top:12px}
+.ar-cat-top{display:flex;align-items:baseline;gap:8px;font-size:13.5px;margin-bottom:5px}
+.ar-cat-top span{color:var(--mut);font-size:12px}
+.ar-cat-v{margin-left:auto;font-variant-numeric:tabular-nums}
+.ar-cat small{display:block;color:var(--mut);font-size:12px;margin-top:4px}
+.ar-lvhead{display:flex;gap:14px;align-items:center}
+.ar-lvhead>div:last-child{flex:1;min-width:0}
+.ar-lvhead b{display:block;font-size:16px}.ar-lvhead small{display:block;color:var(--mut);font-size:12px;margin:2px 0 7px}
+.ar-lvbadge{flex:none;width:54px;height:54px;border-radius:16px;background:linear-gradient(150deg,var(--gold2),var(--gold));color:var(--gold-ink);font-weight:900;font-size:22px;display:flex;align-items:center;justify-content:center;box-shadow:0 8px 18px rgba(201,162,58,.3)}
+.ar-titles{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}
+.ar-titles span{background:var(--soft);color:var(--mut);border-radius:12px;padding:6px 10px;font-size:12.5px;font-weight:700}
+.ar-titles span small{display:block;font-weight:600;font-size:11px}
+.ar-titles span.on{background:#fbf3d9;color:var(--gold-ink)}
+.ar-pos{color:#15803d;font-variant-numeric:tabular-nums}.ar-neg{color:var(--red);font-variant-numeric:tabular-nums}
+
+/* ---------- reviews ---------- */
+.ar-rev{padding:12px 0;border-bottom:1px solid #f0f0f8}.ar-rev:last-child{border-bottom:0}
+.ar-rev-top b{display:block;font-size:14px;overflow-wrap:anywhere}.ar-rev-top small{color:var(--mut);font-size:12px}
+.ar-row2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px;align-items:center}
+.ar-row3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+@media(max-width:520px){.ar-row3{grid-template-columns:1fr}}
+.ar-revstate{margin:8px 0 0;padding:8px 12px;border-radius:12px;font-size:13px;background:#eeeafd;color:#3a2fb0}
+.ar-revstate span{display:block;margin-top:2px;color:var(--ink)}
+.ar-revstate.accepted{background:#dcf7e6;color:#15803d}
+.ar-revstate.returned{background:#fff1cc;color:#8a5a00}
+
+/* ---------- owner tables ---------- */
+.ar-rules input[type=number]{width:64px;padding:6px 8px;border-radius:10px}
+.ar-rules td{vertical-align:middle}
+.ar-mini{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12.5px;color:var(--mut);text-align:left}
+.ar-appeal{padding:10px 0;border-bottom:1px solid #f0f0f8}.ar-appeal:last-child{border-bottom:0}
+.ar-appeal input{margin-top:8px}
+
+/* ---------- "+20 XP" after a save ---------- */
+.ar-burst{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);z-index:30;display:flex;align-items:center;gap:6px;background:var(--navy);color:var(--volt);font-weight:900;font-size:17px;padding:10px 18px;border-radius:999px;box-shadow:0 14px 30px rgba(19,14,61,.4);animation:ar-pop .35s ease-out;font-variant-numeric:tabular-nums}
+@keyframes ar-pop{from{transform:translate(-50%,10px) scale(.9);opacity:0}to{transform:translate(-50%,0) scale(1);opacity:1}}
+@media(prefers-reduced-motion:reduce){.ar-burst,.ar-skel{animation:none}.ar-bar i{transition:none}}
+
+/* focus that can be seen with a keyboard */
+.ar-mission:focus-visible,.ar-open:focus-visible,.ar-seg button:focus-visible{outline:3px solid var(--volt);outline-offset:2px}
+
+/* history / list lines: calm grey, not the red used for warnings */
+.ar .att small.dim{color:var(--mut);font-weight:500}
+.ar-list li.ar-me .ar-nm::after{content:' (you)';color:var(--mut);font-size:12px}

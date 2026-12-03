@@ -54,6 +54,32 @@ await db.query(`insert into leads(ext_key,received_at,name,phone,brand,service,r
 if (process.env.STRESS) await db.query(`insert into leads(ext_key,received_at,name,phone,brand,service,requirement) values
   ('s1', now() - interval '3 hours','𝐆 𝐔 𝐑 𝐔 ✨🔥','9876500011','Kadalora Kandan Cafe and Restaurant Private Limited Coimbatore Branch','We are looking for a Logo Designing and also brand identity package with packaging labels and brochure design for our new cafe launching soon','We are looking for a Logo Designing and brand identity for our new cafe | IG: @pilot_guru_ https://www.instagram.com/pilot_guru_/reel/CxYzAbCdEfGhIjKlMnOpQrStUvWxYz1234567890abcdefghijklmnopqrstuvwxyz/?utm_source=ig_web_copy_link'),
   ('s2', now() - interval '4 hours','Averyveryveryveryveryveryveryverylongnamewithoutanyspacesatall','9876500012','Averyveryveryveryveryveryverylongbrandwithoutanyspaces','Averyveryveryveryveryveryveryverylongserviceword_withoutspaces_1234567890','x')`);
+// ARENA_DEMO=1: local demo data for the Arena screens (made-up people and work, never used on the live site)
+if (process.env.ARENA_DEMO) {
+  for (const [n, u, name, role, team] of [[9, 'smith', 'Smith', 'designer', 'Logo'], [10, 'giya', 'Giyafrin', 'designer', 'Logo'], [11, 'dinesh', 'Dinesh', 'designer', 'Packaging'], [12, 'liza', 'Liza', 'hr', '']]) {
+    await db.exec(`insert into auth.users values ('${id(n)}'); insert into profiles(id,username,name,role,team) values ('${id(n)}','${u}','${name}','${role}','${team}')`);
+    users.set(`${u}@brandstro.team`, { id: id(n), password: 'pass1234' });
+  }
+  const demo = [['Moonbeam Bakery', 'Logo', 9, 5], ['Kovai Spices', 'Packaging', 11, 6], ['Harbor Cafe', 'Logo', 10, 5], ['Vel Textiles', 'Logo', 9, 5], ['Tamarind Foods', 'Packaging', 8, 6], ['Nila Jewels', 'Logo', 7, 5]];
+  for (const [c, svc, des, lead] of demo) {
+    i++;
+    await db.query(`insert into projects(code,client,brand,service,start_date,stage,stage_since,designer_id,lead_id,meeting_at) values ($1,$2,$2,$3,$4,'concepts',$4,$5,$6,now())`, [`P-${String(i).padStart(4, '0')}`, c, svc, ist(-3), id(des), id(lead)]);
+    const pid = (await db.query('select id from projects where code=$1', [`P-${String(i).padStart(4, '0')}`])).rows[0].id;
+    await db.query('insert into project_money values ($1, 10000)', [pid]);
+  }
+  await db.exec(`select setval('project_code_seq', ${i}); update arena_proj_hist set valid_from = '-infinity';
+    update arena_settings set enabled = true, pilot_start = (date_trunc('week', (now() at time zone 'Asia/Kolkata'))::timestamp - interval '7 days') at time zone 'Asia/Kolkata' where id = 1;`);
+  // past working days: some people report every day, some miss a few
+  const miss = { 7: [], 8: [2], 9: [1, 4], 10: [3], 11: [0, 1, 2, 3, 4, 5, 6, 7, 8] };
+  const days = (await db.query(`select g::date::text d from generate_series((select arena_day_of(pilot_start) from arena_settings)::timestamp, (arena_today() - 1)::timestamp, interval '1 day') g`)).rows.map(r => r.d);
+  for (const [who, skip] of Object.entries(miss)) {
+    const mine = (await db.query(`select id from projects where designer_id = $1 and stage in ('brief','direction','concepts','revisions')`, [id(Number(who))])).rows;
+    for (const [k, d] of days.entries()) {
+      if (skip.includes(k) || new Date(d + 'T00:00:00Z').getUTCDay() === 0) continue;
+      for (const p of mine) await db.query(`insert into work_reports(project_id,who,day,status,note,updated_at) values ($1,$2,$3,'working','Worked on concept sketches and colour options', ($3::date::timestamp + interval '12 hours') at time zone 'Asia/Kolkata')`, [p.id, id(Number(who)), d]);
+    }
+  }
+}
 const jwt = uid => `fake.${uid}`;
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': '*' };
 const send = (res, code, body) => { res.writeHead(code, { ...cors, 'Content-Type': 'application/json' }); res.end(body === undefined ? '' : JSON.stringify(body)); };

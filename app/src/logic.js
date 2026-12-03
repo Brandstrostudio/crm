@@ -154,3 +154,27 @@ export function ageLabel(iso, now = Date.now()) {
   const m = Math.max(0, Math.round((now - new Date(iso).getTime()) / 60000));
   if (m < 60) return `${m} min`; if (m < 1440) return `${Math.floor(m / 60)} h`; return `${Math.floor(m / 1440)} d`;
 }
+
+// ---------- Brandstro Arena: lifetime XP levels (personal progress, never a job grade) ----------
+// Anchors from the Arena plan; levels in between are spread evenly and rounded to 10 XP.
+const LEVEL_ANCHORS = [[1, 0], [5, 500], [10, 1500], [15, 3000], [20, 5000], [25, 8000], [30, 12000]];
+export const LEVEL_TITLES = [[1, 'Rookie'], [5, 'Explorer'], [10, 'Creator'], [15, 'Creative Pro'], [20, 'Master'], [25, 'Champion'], [30, 'Brandstro Legend']];
+export const LEVELS = (() => {
+  const out = [];
+  for (let i = 0; i < LEVEL_ANCHORS.length - 1; i++) {
+    const [l0, x0] = LEVEL_ANCHORS[i], [l1, x1] = LEVEL_ANCHORS[i + 1];
+    for (let l = l0; l < l1; l++) out.push(l === l0 ? x0 : Math.round((x0 + (x1 - x0) * (l - l0) / (l1 - l0)) / 10) * 10);
+  }
+  out.push(LEVEL_ANCHORS[LEVEL_ANCHORS.length - 1][1]);
+  return out;   // out[n-1] = XP needed for level n
+})();
+export const titleForLevel = lv => LEVEL_TITLES.reduce((t, [l, name]) => (lv >= l ? name : t), 'Rookie');
+// Level 30 is the top for now: XP keeps counting, the title stays.
+export function levelOf(xp) {
+  const x = Math.max(0, Number(xp) || 0);
+  let lv = 1; while (lv < LEVELS.length && x >= LEVELS[lv]) lv++;
+  const floor = LEVELS[lv - 1], next = lv < LEVELS.length ? LEVELS[lv] : null;
+  return { level: lv, title: titleForLevel(lv), xp: x, floor, next, toNext: next === null ? 0 : next - x, progress: next === null ? 1 : (x - floor) / (next - floor) };
+}
+// Monday of the week (IST date in, IST date out)
+export const weekStart = ymd => { const d = ymdToDays(ymd); if (d === null) return ''; const dow = (new Date(d * DAY_MS).getUTCDay() + 6) % 7; return daysToYmd(d - dow); };

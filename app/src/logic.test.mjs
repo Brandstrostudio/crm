@@ -43,4 +43,11 @@ eq(L.fillTemplate('Hi {name} {unknown}', { client: '', stages }), 'Hi there {unk
 // sort
 const a = { st: { state: 'late', over: 5, day: 20 } }, b = { st: { state: 'late', over: 9, day: 12 } }, c = { st: { state: 'ok', over: 0, day: 3 } };
 eq([a, c, b].sort(L.compareProjects).map(x => x.st.over), [9, 5, 0], 'sort worst first');
+// Arena levels
+eq(L.LEVELS.length, 30, '30 levels'); eq([L.LEVELS[0], L.LEVELS[4], L.LEVELS[9], L.LEVELS[14], L.LEVELS[19], L.LEVELS[24], L.LEVELS[29]], [0, 500, 1500, 3000, 5000, 8000, 12000], 'level anchors');
+eq(L.LEVELS.every((x, i) => i === 0 || x > L.LEVELS[i - 1]), true, 'levels always go up');
+eq([L.levelOf(0).level, L.levelOf(0).title], [1, 'Rookie'], 'start'); eq(L.levelOf(499).level, 4, 'just below 5'); eq([L.levelOf(500).level, L.levelOf(500).title], [5, 'Explorer'], 'level 5');
+eq(L.levelOf(12000).title, 'Brandstro Legend', 'top'); eq([L.levelOf(50000).level, L.levelOf(50000).next, L.levelOf(50000).progress], [30, null, 1], 'above the top: XP counts, level stays 30');
+eq(L.levelOf(-5).level, 1, 'negative safe'); eq(L.levelOf(1000).toNext, L.LEVELS[L.levelOf(1000).level] - 1000, 'xp to next level');
+eq(L.weekStart('2026-12-03'), '2026-11-30', 'week starts Monday'); eq(L.weekStart('2026-11-30'), '2026-11-30', 'Monday itself'); eq(L.weekStart('2026-12-06'), '2026-11-30', 'Sunday belongs to the week before');
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import * as api from './api.js';
 import * as L from './logic.js';
 import { Icon, Field } from './ui.jsx';
+import { ReviewQueue } from './arena.jsx';
 
 export const WORK_STATUS = { working: 'Working on it', review: 'Sent for review', done: 'Completed', blocked: 'Stuck', waiting: 'Waiting for client' };
 const teamOf = p => (p.category === 'logo' ? 'Logo' : null);
@@ -38,7 +39,7 @@ export function AssignForm({ p, data, projects, role, act, onDone, compact }) {
 const todayReports = (data, today) => data.reports.filter(r => r.day === today);
 
 // ------------------------------------------------------------------ Assign page (team lead / creative head / owner)
-export function AssignView({ role, profile, data, projects, today, act, setSheet }) {
+export function AssignView({ role, profile, data, projects, today, act, setSheet, arena }) {
   const active = projects.filter(isActive);
   const mine = role === 'lead' ? active.filter(p => p.lead_id === profile.id) : active;
   const need = mine.filter(p => !p.designer_id && p.meeting_at).sort((a, b) => a.start_date.localeCompare(b.start_date));
@@ -54,6 +55,7 @@ export function AssignView({ role, profile, data, projects, today, act, setSheet
   const briefs = data.briefs.filter(b => Date.now() - new Date(b.at).getTime() < 7 * 86400000 && (role !== 'lead' || projName.has(b.project_id)));
   return (
     <div className="dash">
+      {arena && arena.enabled && <ReviewQueue act={act} />}
       {need.length > 0 && <div className="emerg"><Icon n="alert" /><div><b>{need.length} project{need.length > 1 ? 's' : ''} need{need.length > 1 ? '' : 's'} a designer</b><small>Nobody is working on these yet. Assign them below.</small></div></div>}
       <h2>Needs assigning</h2>
       <div className="box">
@@ -97,7 +99,7 @@ export function ReportFeed({ reports, names, projName, setSheet, empty }) {
 }
 
 // ------------------------------------------------------------------ designer's own day
-export function MyDay({ profile, data, projects, today, act }) {
+export function MyDay({ profile, data, projects, today, act, arena }) {
   const mine = projects.filter(p => isActive(p) && p.designer_id === profile.id).sort(L.compareProjects);
   const mineRep = new Map(data.reports.filter(r => r.who === profile.id && r.day === today).map(r => [r.project_id, r]));
   const week = new Set(data.reports.filter(r => r.who === profile.id && r.day >= L.addDaysYmd(today, -6)).map(r => r.day)).size;
@@ -111,12 +113,14 @@ export function MyDay({ profile, data, projects, today, act }) {
       </div>
       {!mine.length && <div className="empty">No project is assigned to you right now. Your team lead will assign work.</div>}
       {mine.length > 0 && <h2>Today's report</h2>}
-      <div className="reports">{mine.map(p => <ReportCard key={p.id} p={p} existing={mineRep.get(p.id)} history={data.reports.filter(r => r.project_id === p.id && r.who === profile.id && r.day !== today).slice(0, 2)} act={act} />)}</div>
+      <div className="reports">{mine.map(p => <ReportCard key={p.id} p={p} existing={mineRep.get(p.id)} history={data.reports.filter(r => r.project_id === p.id && r.who === profile.id && r.day !== today).slice(0, 2)} act={act}
+        review={arena && arena.enabled ? (arena.my_reviews || []).find(v => v.project_id === p.id && v.stage === p.stage) : null} minNote={arena && arena.enabled ? Number(arena.min_note) || 0 : 0} />)}</div>
     </div>
   );
 }
 
-function ReportCard({ p, existing, history, act }) {
+const REVIEW_LABEL = { waiting: 'Waiting for review', accepted: 'Review accepted ✓', returned: 'Sent back for changes' };
+function ReportCard({ p, existing, history, act, review, minNote }) {
   const [status, setStatus] = useState(existing ? existing.status : 'working'), [note, setNote] = useState(existing ? existing.note : ''), [busy, setBusy] = useState(false);
   const save = async () => { setBusy(true); await act(() => api.addWorkReport(p.id, status, note), 'Report saved'); setBusy(false); };
   const changed = !existing || existing.status !== status || existing.note !== note;
@@ -124,8 +128,10 @@ function ReportCard({ p, existing, history, act }) {
     <div className={'rcard' + (existing ? ' reported' : '')}>
       <div className="rtop"><div><b>{p.client}</b><small>{p.service} · {p.st.stageName}</small></div><span className={'pill st-' + p.st.state}>{existing ? 'Reported ✓' : p.st.label.split('.')[0]}</span></div>
       <div className={'status ' + p.st.state}>{p.st.label}</div>
+      {review && <div className={'ar-revstate ' + review.status}><b>{REVIEW_LABEL[review.status]}</b>{review.status === 'returned' && review.review_note ? <span>{review.review_note}</span> : null}</div>}
       <div className="chips">{Object.entries(WORK_STATUS).map(([k, v]) => <button key={k} type="button" className={'chip2' + (status === k ? ' on' : '')} onClick={() => setStatus(k)}>{v}</button>)}</div>
       <textarea rows={3} value={note} onChange={e => setNote(e.target.value)} placeholder="What did you do today? Anything stuck or ready for review?" />
+      {minNote > 0 && note.trim().length > 0 && note.trim().length < minNote && <div className="fine">Write a little more ({minNote}+ letters) so this report counts.</div>}
       <button className="btn save" disabled={busy || !note.trim() || !changed} onClick={save}>{busy ? 'Saving...' : existing ? 'Update report' : 'Submit report'}</button>
       {history.map(r => <div className="fine" key={r.id}>{L.fmtDay(r.day)} · {WORK_STATUS[r.status]}: {r.note}</div>)}
     </div>

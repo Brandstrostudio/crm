@@ -7,6 +7,7 @@ import { Dashboard, TeamView, SalesView } from './views.jsx';
 import { AssignView, MyDay, isActive } from './team.jsx';
 import { QuotesView } from './quotes.jsx';
 import { DiscoveryView, DiscoveryList, DiscDoneSheet } from './discovery.jsx';
+import { ArenaStrip, ArenaView, XpBurst, useXpGain, arenaTabFor } from './arena.jsx';
 
 const PAGE = {
   home: ['Overview', 'How Brandstro is doing today.'],
@@ -18,7 +19,8 @@ const PAGE = {
   assign: ['Assign & track', 'Give each project a designer and see who is working on what.'],
   today: ['My day', 'Your projects and today\'s work report.'],
   team: ['Team', 'Everyone who can log in, and what they can see.'],
-  hr: ['Team', 'Attendance and leave.']
+  hr: ['Team', 'Attendance and leave.'],
+  arena: ['Arena', 'Work. Compete. Grow. Beyond.']
 };
 const initials = s => (String(s || '?').trim().split(/\s+/).slice(0, 2).map(w => Array.from(w)[0] || '').join('') || '?').toUpperCase().normalize('NFKC');
 
@@ -53,6 +55,7 @@ export default function App() {
   const [qPrefill, setQPrefill] = useState(null);     // lead being quoted
   const [disc, setDisc] = useState(null);               // project whose discovery page is open
   const [selected, setSelected] = useState(null);       // project open in the side panel (laptop / desktop)
+  const [arena, setArena] = useState(null);             // my Arena status (null = off or not loaded; never blocks the CRM)
   const wide = useWide(1100);
   const say = useCallback(m => { setToast(m); clearTimeout(say.t); say.t = setTimeout(() => setToast(''), 3200); }, []);
 
@@ -62,19 +65,28 @@ export default function App() {
   }, []);
 
   const role = profile && !profile.none ? profile.role : null;
-  const tabs = useMemo(() => ({
-    owner: [['home', 'Home'], ['discovery', 'Discovery'], ['projects', 'Projects'], ['leads', 'Leads'], ['quotes', 'Quotes'], ['assign', 'Assign'], ['team', 'Team']],
+  const arenaOn = !!(arena && arena.enabled);
+  const tabs = useMemo(() => {
+    const t = {
+    owner: [['home', 'Home'], ['discovery', 'Discovery'], ['projects', 'Projects'], ['leads', 'Leads'], ['quotes', 'Quotes'], ['assign', 'Assign'], ['team', 'Team'], ['arena', 'Arena']],
     crm: [['discovery', 'Discovery'], ['projects', 'Projects'], ['leads', 'Leads']],
     sales: [['leads', 'Leads'], ['quotes', 'Quotes'], ['sales', 'My sales']],
     head: [['assign', 'Assign'], ['projects', 'Projects']], lead: [['assign', 'Assign'], ['projects', 'Projects']], designer: [['today', 'My day'], ['projects', 'Projects']], hr: [['hr', 'Team']]
-  }[role] || []), [role]);
+  }[role] || [];
+    if (!arenaOn || role === 'owner') return t;
+    // Arena on: team leads also get My day (they design too), and the players get the Arena tab
+    const extra = role === 'lead' ? [['today', 'My day']] : [];
+    return ['designer', 'lead', 'head', 'crm'].includes(role) ? [...t.slice(0, 1), ...extra, ...t.slice(1), ['arena', 'Arena']] : t;
+  }, [role, arenaOn]);
   useEffect(() => { if (role && !tabs.some(t => t[0] === tab)) setTab(tabs[0][0]); }, [role, tabs, tab]);
 
+  const reloadArena = useCallback(() => api.arenaMe().then(setArena).catch(() => setArena(null)), []);
   const reload = useCallback(async () => {
     if (!role) return;
     setLoading(true); setLoadErr('');
+    reloadArena();   // separate call: if Arena fails, the CRM still loads
     try { setData(await api.loadAll(role)); } catch (e) { setLoadErr(e.message); } finally { setLoading(false); }
-  }, [role]);
+  }, [role, reloadArena]);
   useEffect(() => { reload(); }, [reload]);
   useEffect(() => {   // refresh when the phone comes back to the app
     const f = () => { if (document.visibilityState === 'visible') reload(); };
@@ -105,6 +117,7 @@ export default function App() {
     catch (e) { say(e.message); return false; }
   }, [reload, say]);
 
+  const [xpGain, clearXp] = useXpGain(arena);
   const today = L.todayIST();
   const money = role === 'owner' || role === 'crm';
 
@@ -126,7 +139,7 @@ export default function App() {
 
   if (profile === undefined) return <div id="load">Loading...</div>;
   if (!api.configured()) return <div className="login"><img className="biglogo" src="./logo-full.png" alt="Brandstro" /><h1>Setup needed</h1><p className="muted">Open config.js and paste your Supabase URL and key.</p></div>;
-  if (!profile) return <Login onDone={p => { setData(null); setProfile(p); }} />;
+  if (!profile) return <Login onDone={p => { setData(null); setArena(null); setProfile(p); }} />;
   if (profile.none) return <div className="login"><img className="biglogo" src="./logo-full.png" alt="Brandstro" /><h1>Almost there</h1><p className="muted">Your login works, but your role is not set yet. Ask the owner to add you.</p><button className="btn ghost" onClick={async () => { await api.signOut(); setProfile(null); }}>Sign out</button></div>;
 
   const openSheet = s => {
@@ -135,7 +148,7 @@ export default function App() {
   };
   const openQuote = l => { setSheet(null); setQPrefill(l); setTab('quotes'); window.scrollTo({ top: 0 }); };
   const openDiscovery = pid => { setSheet(null); setDisc(pid); window.scrollTo({ top: 0 }); };
-  const ctx = { openDiscovery, role, profile, data, projects, today, money, act, say, reload, setSheet: openSheet, wide, selected, setSelected, openQuote, qPrefill, clearPrefill: () => setQPrefill(null) };
+  const ctx = { openDiscovery, role, profile, data, projects, today, money, act, say, reload, arena, reloadArena, setTab, setSheet: openSheet, wide, selected, setSelected, openQuote, qPrefill, clearPrefill: () => setQPrefill(null) };
   const waitingDisc = projects.filter(p => isActive(p) && !p.meeting_at).length;
   const pg = PAGE[tab] || ['', ''];
   const open = sheet && sheet.kind;
@@ -146,7 +159,7 @@ export default function App() {
         {tabs.length > 1 && <nav className="nav">{tabs.map(([k, label]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => { setDisc(null); setTab(k); }}>{label}{k === 'discovery' && waitingDisc > 0 ? ` (${waitingDisc})` : ''}</button>)}</nav>}
         <div className="tools">
           <button className="round" aria-label="Refresh" title="Refresh" onClick={reload}><Icon n="refresh" /></button>
-          <button className="round" aria-label="Sign out" title="Sign out" onClick={async () => { await api.signOut(); setProfile(null); setData(null); setSelected(null); }}><Icon n="out" /></button>
+          <button className="round" aria-label="Sign out" title="Sign out" onClick={async () => { await api.signOut(); setProfile(null); setData(null); setArena(null); setSelected(null); }}><Icon n="out" /></button>
           <div className="me"><b>{profile.name}</b><small>{L.titleOf(role, profile.team)}</small></div>
           <div className="avatar" aria-hidden="true">{initials(profile.name)}</div>
         </div>
@@ -157,6 +170,7 @@ export default function App() {
         {(role === 'owner' || role === 'crm') && tab === 'leads' && <button className="cta" onClick={() => setSheet({ kind: 'closed' })}><Icon n="plus" /><span>Add closed deal</span></button>}
       </div>}
       {loadErr && <div className="warnbox" style={{ margin: '8px 16px' }}>{loadErr}</div>}
+      {data && !disc && arenaOn && tab === arenaTabFor(role) && <ArenaStrip arena={arena} setTab={setTab} setSheet={openSheet} />}
       {!data && !loadErr && <div id="load">Loading...</div>}
       {data && !disc && tab === 'home' && <Dashboard {...ctx} />}
       {data && !disc && tab === 'projects' && <ProjectsView {...ctx} />}
@@ -167,6 +181,7 @@ export default function App() {
       {data && !disc && tab === 'leads' && <LeadsView {...ctx} />}
       {data && !disc && tab === 'sales' && <SalesView {...ctx} />}
       {data && !disc && tab === 'team' && <TeamView {...ctx} />}
+      {data && !disc && tab === 'arena' && <ArenaView {...ctx} />}
       {data && disc && <DiscoveryView {...ctx} pid={disc} onBack={() => { setDisc(null); reload(); }} />}
       {tab === 'hr' && !disc && <div className="empty">HR tools (attendance and leave) come in a later phase.</div>}
       {loading && data && <div className="spin" />}
@@ -178,6 +193,7 @@ export default function App() {
         {open === 'lead' && <LeadSheet {...ctx} id={sheet.id} onClose={() => setSheet(null)} />}
       </Sheet>
       <Toast text={toast} />
+      {xpGain > 0 && <XpBurst key={arena && arena.xp_total} amount={xpGain} onDone={clearXp} />}
     </>
   );
 }

@@ -106,3 +106,19 @@ export async function addTeamMember({ username, password, name, role, team }) {
   await rpc('register_profile', { p_id: data.user.id, p_username: username, p_name: name, p_role: role, p_team: team || '' });
 }
 export const setActive = (id, active) => rpc('set_profile_active', { p_id: id, p_active: active });
+
+// ---------- Brandstro Arena (all worked out in the database; the app only shows it) ----------
+export const arenaMe = () => rpc('arena_me', {});
+export const arenaBoard = week => rpc('arena_board', { p_week: week || null });
+export const arenaReviewQueue = () => rpc('arena_review_queue', {});
+export const arenaReview = (id, accept, note) => rpc('arena_review', { p_id: id, p_accept: !!accept, p_note: note || '' });
+export const arenaSetMe = (isPublic, alias) => rpc('arena_set_me', { p_public: !!isPublic, p_alias: alias || '' });
+export const arenaAppeal = (week, message) => rpc('arena_appeal', { p_week: week, p_message: message });
+export const arenaAdmin = () => rpc('arena_admin', {});
+export const arenaSettingsSet = p => rpc('arena_settings_set', { p });
+export const arenaRuleSet = (key, xp, active) => rpc('arena_rule_set', { p_key: key, p_xp: Number(xp), p_active: !!active });
+export const arenaPlayerSet = (id, excluded) => rpc('arena_player_set', { p_person: id, p_excluded: !!excluded });
+export const arenaDayOff = (day, person, note, remove) => rpc('arena_day_off_set', { p_day: day, p_person: person || null, p_note: note || '', p_remove: !!remove });
+export const arenaAppealAnswer = (id, status, answer) => rpc('arena_appeal_answer', { p_id: id, p_status: status, p_answer: answer || '' });
+export const arenaXpReverse = (id, reason) => rpc('arena_xp_reverse', { p_id: id, p_reason: reason });
+export const arenaReconcile = () => rpc('arena_reconcile', {});
