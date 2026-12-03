@@ -10,6 +10,8 @@ drop trigger if exists arena_payment   on payments;
 drop trigger if exists arena_discovery on discovery;
 drop trigger if exists arena_project   on projects;
 drop trigger if exists arena_xp_fx     on arena_xp;
+drop trigger if exists arena_checkin   on daily_checkins;
+drop trigger if exists arena_team_report on team_reports;
 update arena_settings set enabled = false where id = 1;
 -- To undo step 1: run supabase/arena.sql again (it is safe to re-run).
 

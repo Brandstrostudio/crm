@@ -6,7 +6,7 @@ import { PGlite } from '../node_modules/@electric-sql/pglite/dist/index.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const sql = f => fs.readFileSync(path.join(here, '..', f), 'utf8');
-export const FILES = ['supabase/schema.sql', 'supabase/phase2.sql', 'backup/backup.sql', 'supabase/phase3.sql', 'supabase/phase4.sql', 'supabase/phase5.sql', 'supabase/arena.sql'];
+export const FILES = ['supabase/schema.sql', 'supabase/phase2.sql', 'backup/backup.sql', 'supabase/phase3.sql', 'supabase/phase4.sql', 'supabase/phase5.sql', 'supabase/upgrade1.sql', 'supabase/arena.sql'];
 
 export async function freshDb({ arenaTwice = true } = {}) {
   const db = new PGlite();

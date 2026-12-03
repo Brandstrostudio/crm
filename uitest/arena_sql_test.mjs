@@ -34,6 +34,11 @@ const report = (db, n, pid, day, status = 'working', note = 'Worked on the conce
   db.query(`insert into work_reports(project_id,who,day,status,note,updated_at) values ($1,$2,$3,$4,$5, ($3::date::timestamp + interval '12 hours') at time zone 'Asia/Kolkata')
             on conflict (project_id,who,day) do update set status=excluded.status, note=excluded.note, updated_at=excluded.updated_at`, [pid, uid(n), day, status, note]);
 
+// a check-in submitted on a past day (11:00 IST, or late)
+const checkin = (db, n, day, slot, late = false) => db.query(`insert into daily_checkins(person, day, slot, entries, note, status, submitted_at, late)
+  values ($1, $2, $3, '[]', 'Worked on the concepts', 'submitted', ($2::date::timestamp + interval '11 hours') at time zone 'Asia/Kolkata', $4) on conflict do nothing`, [uid(n), day, slot, late]);
+const both = async (db, n, days) => { for (const d of days) { await checkin(db, n, d, 'am'); await checkin(db, n, d, 'pm'); } };
+
 // =====================================================================================================
 // PART A: a finished week in the past (score, fairness, days off, ties, snapshot, privacy)
 // =====================================================================================================
@@ -42,6 +47,7 @@ const report = (db, n, pid, day, status = 'working', note = 'Worked on the conce
   await seedPeople(db);
   const W = mondayOf(addDays(istDay(), -14)), D = i => addDays(W, i);   // Mon..Sun = D(0)..D(6)
   await db.query(`update arena_settings set enabled = true, pilot_start = ($1::date::timestamp at time zone 'Asia/Kolkata') where id = 1`, [W]);
+  await db.query(`update arena_rules set effective_from = '1999-01-01' where key = 'daily_reports' and version = 2`);   // the old per-project daily rule is off for this test week too
   check((await one(db, `select arena_points(0.9, 0.8, 1, 1) p`)).p === 890, 'published example: 90/80/100/100 = 890');
   check((await one(db, `select arena_points(1, 1, null, null) p`)).p === 1000 && (await one(db, `select arena_points(0, 0, 0, 0) p`)).p === 0, '0% and 100% cases');
   check((await one(db, `select arena_points(null, null, null, null) p`)).p === null, 'no applicable work = no score');
@@ -58,7 +64,7 @@ const report = (db, n, pid, day, status = 'working', note = 'Worked on the conce
   await db.query(`update arena_proj_hist set valid_from = '-infinity'`);
   await db.query(`insert into arena_proj_hist(project_id, valid_from, designer_id, lead_id, stage, stage_since, start_date, service, meeting_at)
                   select id, ($2::date::timestamp at time zone 'Asia/Kolkata') - interval '1 hour', $3, lead_id, stage, stage_since, start_date, service, meeting_at from projects where id = $1`, [giya, D(4), uid(10)]);
-  await db.query(`insert into arena_days_off(day, person, note) values ($1, null, 'Holiday'), ($2, $3, '')`, [D(1), D(2), uid(7)]);
+  await db.query(`insert into arena_days_off(day, person, note) values ($1, null, 'Holiday'), ($2, $3, ''), ($4, $5, ''), ($6, $5, ''), ($7, $5, '')`, [D(1), D(2), uid(7), D(0), uid(10), D(2), D(3)]);
   await db.query(`insert into arena_players(person, public) values ($1, false)`, [uid(12)]);
   await db.query(`insert into arena_players(person, excluded) values ($1, true)`, [uid(11)]);
 
@@ -70,25 +76,32 @@ const report = (db, n, pid, day, status = 'working', note = 'Worked on the conce
   await report(db, 10, giya, D(4), 'working', 'ok');                     // too short to count
   await report(db, 10, giya, D(5));
   for (const d of [0, 2, 3, 4, 5]) { await report(db, 12, jeni, D(d)); await report(db, 11, test, D(d)); }
+  await both(db, 7, [D(0), D(3), D(4), D(5)]);
+  await both(db, 8, [D(0), D(2), D(3), D(4), D(5)]);
+  await both(db, 9, [D(0), D(3), D(4), D(5)]); await checkin(db, 9, D(2), 'am');   // Smith: Wednesday evening check-in missing
+  await both(db, 10, [D(4), D(5)]); await both(db, 12, [D(0), D(2), D(3), D(4), D(5)]); await both(db, 11, [D(0), D(2), D(3), D(4), D(5)]);
   await db.query(`update arena_reviews set status = 'accepted', reviewed_at = ($2::date::timestamp + interval '15 hours') at time zone 'Asia/Kolkata', reviewer = $3 where project_id = $1`, [smithOk, D(5), uid(5)]);
   await db.query(`update arena_reviews set status = 'returned', reviewed_at = ($2::date::timestamp + interval '15 hours') at time zone 'Asia/Kolkata', reviewer = $3, review_note = 'Thicker strokes' where project_id = $1`, [smithLate, D(5), uid(5)]);
 
-  check(await xpOf(db, 7) === 80, `Velu: 4 complete work days x 20 XP = 80 (got ${await xpOf(db, 7)})`);
+  check(await xpOf(db, 7) === 4 * (6 * 5 + 20), `Velu: 4 days x (6 project updates capped x 5 + 2 check-ins x 10) = 200 (got ${await xpOf(db, 7)})`);
   check((await one(db, `select count(*)::int n from arena_xp where person = $1 and arena_day_of(at) = $2`, [uid(7), D(-1)])).n === 0, 'no XP before the pilot start');
-  check(await xpOf(db, 9) === 4 * 20 + 2 * 30, `Smith: 4 complete days + 2 review submissions = 140 (got ${await xpOf(db, 9)})`);
-  check(await xpOf(db, 10) === 20, 'Giyafrin: a 2-character note does not count, a real one does');
+  check(await xpOf(db, 9) === 70 + 60 + 90, `Smith: 14 project updates x5 + 2 reviews x30 + 9 check-ins x10 = 220 (got ${await xpOf(db, 9)})`);
+  check(await xpOf(db, 10) === 45, `Giyafrin: a 2-character project note earns nothing, a real one +5, 4 check-ins +40 (got ${await xpOf(db, 10)})`);
   check(await xpOf(db, 11) === 0, 'excluded test account earns nothing');
 
   const sc = async n => (await one(db, `select arena_score($1, $2, $3) s`, [uid(n), W, D(6)])).s;
   const sv = await sc(7), sa = await sc(8), ss = await sc(9), sg = await sc(10), sj = await sc(12);
   check(sv.score === 1000 && sv.eligible_days === 4, `Velu (7 projects, holiday + day off skipped): 1000 over 4 days (got ${sv.score}/${sv.eligible_days})`);
   check(sa.score === 1000, `Ajay R (2 projects) scores the same as Velu (7 projects) for the same completeness (got ${sa.score})`);
-  const expSmith = formula((4 + 2 / 3) / 5, 4 / 8, 1 / 2, null);   // Wednesday: 2 of 3 projects reported
-  check(ss.score === expSmith, `Smith: updates 93%, on time 50%, quality 50% = ${expSmith} (got ${ss.score} ${JSON.stringify([ss.updates.attainment, ss.work.attainment, ss.quality.attainment])})`);
+  const expSmith = formula(4.5 / 5, 4 / 8, 1 / 2, null);   // Wednesday: only the pre-lunch check-in
+  check(ss.score === expSmith, `Smith: updates 90%, on time 50%, quality 50% = ${expSmith} (got ${ss.score} ${JSON.stringify([ss.updates.attainment, ss.work.attainment, ss.quality.attainment])})`);
   check(Number(ss.work.attainment) === 0.5, 'a project already late before the pilot is left out; sent-for-review days are left out');
   check(sg.provisional === true && sg.eligible_days === 2, 'Giyafrin: only 2 eligible days -> provisional');
   check(sj.score === 1000, 'Jeni (opted out) still gets her own score');
   check((await one(db, `select arena_streak($1, $2) n`, [uid(7), D(6)])).n === 4, 'streak skips Sunday, the holiday and the day off');
+  await db.query(`update daily_checkins set late = true where person = $1 and day = $2 and slot = 'pm'`, [uid(8), D(5)]);
+  check(Number((await sc(8)).updates.attainment) === Number(((4 + 0.75) / 5).toFixed(4)), 'a late check-in counts half');
+  await db.query(`update daily_checkins set late = false where person = $1 and day = $2 and slot = 'pm'`, [uid(8), D(5)]);
 
   // client waiting: one of Ajay R's projects goes to the client from Wednesday -> not due, no penalty
   await db.query(`insert into arena_proj_hist(project_id, valid_from, designer_id, lead_id, stage, stage_since, start_date, service, meeting_at)
@@ -104,6 +117,12 @@ const report = (db, n, pid, day, status = 'working', note = 'Worked on the conce
   check(!names.includes('Giyafrin') && !names.includes('Jeni') && !names.includes('Test'), 'provisional, opted-out and excluded people are not on the board');
   check(board.rows.every(r => JSON.stringify(Object.keys(r).sort()) === '["displayName","leaguePoints","rank"]'), 'board rows carry ONLY displayName, rank, leaguePoints');
   check(JSON.stringify(Object.keys(board).sort()) === '["computed_at","enabled","final","rows","week_end","week_start"]', 'board has no other top-level data');
+  const teams = await call(db, 4, 'arena_team_board', { p_week: W });
+  const logo = teams.teams.find(t => t.team === 'Logo'), pack = teams.teams.find(t => t.team === 'Packaging');
+  check(logo.points === Math.round((1000 + ss.score) / 2) && logo.rank === 1, `Logo team = average of its ranked designers (got ${JSON.stringify(logo)})`);
+  check(pack.provisional === true && pack.points === null, 'a team with fewer than 2 ranked designers is provisional (no points shown)');
+  check(teams.teams.every(t => JSON.stringify(Object.keys(t).sort()) === '["points","provisional","rank","team"]'), 'team board: team, rank, points only');
+  check(!board.rows.some(r => r.displayName === 'Ajay S'), 'team leads are not on the individual board');
   await report(db, 9, smithOk, D(2), 'done', 'Late edit after the week was final');
   const board2 = await call(db, 7, 'arena_board', { p_week: W });
   check(JSON.stringify(board2.rows) === JSON.stringify(board.rows), 'final week snapshot does not change afterwards');
@@ -137,10 +156,10 @@ const report = (db, n, pid, day, status = 'working', note = 'Worked on the conce
   await db.query(`update arena_proj_hist set valid_from = '-infinity'`);
 
   await call(db, 7, 'add_work_report', { pid: p1, p_status: 'review', p_note: 'Three concepts ready for review' });
-  check(await xpOf(db, 7) === 50, `report sent for review: 30 + day complete 20 = 50 (got ${await xpOf(db, 7)})`);
+  check(await xpOf(db, 7) === 35, `report sent for review: 30 + project update 5 = 35 (got ${await xpOf(db, 7)})`);
   await call(db, 7, 'add_work_report', { pid: p1, p_status: 'review', p_note: 'Three concepts ready for review' });
   await call(db, 7, 'add_work_report', { pid: p1, p_status: 'review', p_note: 'Three concepts ready, small fix' });
-  check(await xpOf(db, 7) === 50, 'saving again / double click earns nothing more');
+  check(await xpOf(db, 7) === 35, 'saving again / double click earns nothing more');
   const rq = await call(db, 5, 'arena_review_queue');
   check(rq.length === 1 && rq[0].designer === 'Velu', 'team lead sees the waiting review');
   check((await call(db, 6, 'arena_review_queue')).length === 0, 'the other team\'s lead does not see it');
@@ -148,7 +167,7 @@ const report = (db, n, pid, day, status = 'working', note = 'Worked on the conce
   check(await fails_(call(db, 6, 'arena_review', { p_id: rq[0].id, p_accept: true }), /team lead|Creative Head/), 'other team lead cannot approve');
   check(await fails_(call(db, 5, 'arena_review', { p_id: rq[0].id, p_accept: false, p_note: '' }), /Write what needs to change/), 'sending back needs a reason');
   await call(db, 5, 'arena_review', { p_id: rq[0].id, p_accept: true, p_note: 'Nice' });
-  check(await xpOf(db, 7) === 75 && await xpOf(db, 5) === 15, 'accept: designer +25, reviewer +15');
+  check(await xpOf(db, 7) === 60 && await xpOf(db, 5) === 15, 'accept: designer +25, reviewer +15');
   check(await fails_(call(db, 5, 'arena_review', { p_id: rq[0].id, p_accept: true }), /already/), 'cannot review twice');
   check((await one(db, `select count(*)::int n from project_log where project_id = $1 and note like 'Review accepted by Ajay S%'`, [p1])).n === 1, 'review shows in the project history');
   const feedOther = await call(db, 8, 'arena_feed', { p_after: 0 });
@@ -221,6 +240,39 @@ const report = (db, n, pid, day, status = 'working', note = 'Worked on the conce
   check((await call(db, 8, 'arena_feed', { p_after: 0 })).events.length === 0, 'owner switch: celebrations off for everyone');
   await call(db, 1, 'arena_settings_set', { p: { celebrations: true } });
   check(await fails_(asUser(db, uid(8), tx => tx.query('select * from arena_feed'))), 'feed table cannot be read directly');
+
+  // two daily check-ins (separate from project updates) and the private Team Lead report
+  const v0 = await xpOf(db, 9);
+  check(await fails_(call(db, 9, 'save_checkin', { p_slot: 'am', p_entries: [{ project_id: p1, progress: 'in_progress', note: 'not mine' }], p_submit: true }), /not yours/), 'cannot report on someone else\'s project');
+  check(await fails_(call(db, 9, 'save_checkin', { p_slot: 'am', p_entries: [{ project_id: p3, progress: 'in_progress', note: '' }], p_submit: true }), /Write a line/), 'an empty check-in cannot be submitted');
+  await call(db, 9, 'save_checkin', { p_slot: 'am', p_entries: [{ project_id: p3, progress: 'in_progress', note: 'Sketching concepts' }], p_submit: false });
+  check(await xpOf(db, 9) === v0, 'a draft earns nothing');
+  const am = await call(db, 9, 'save_checkin', { p_slot: 'am', p_entries: [{ project_id: p3, progress: 'in_progress', note: 'Sketching concepts', next: 'Colour' }], p_submit: true });
+  check(am.status === 'submitted' && await xpOf(db, 9) === v0 + 10, 'pre-lunch check-in +10');
+  await call(db, 9, 'save_checkin', { p_slot: 'am', p_entries: [{ project_id: p3, progress: 'review', note: 'Edited after submitting' }], p_submit: true });
+  const am2 = (await call(db, 9, 'my_checkins', {})).items.find(x => x.slot === 'am');
+  check(am2.edits === 1 && am2.submitted_at === am.submitted_at && await xpOf(db, 9) === v0 + 10, 'editing keeps the first submission time, counts the edit, no extra XP');
+  await db.query(`update work_settings set pm_due = '00:00:01'`);
+  const pm = await call(db, 9, 'save_checkin', { p_slot: 'pm', p_entries: [], p_note: 'No assigned work today, helped with mockups', p_no_work: true, p_submit: true });
+  check(pm.late === true && await xpOf(db, 9) === v0 + 20, 'end-of-day check-in after the due time is marked late (still +10)');
+  check((await one(db, `select count(*)::int n from work_reports where who = $1 and day = ist_today()`, [uid(9)])).n === 0, 'check-ins do not create project updates');
+  check(await fails_(call(db, 5, 'save_checkin', { p_slot: 'am', p_entries: [], p_note: 'lead trying', p_no_work: true, p_submit: true }), /Only designers/), 'team leads do not post designer check-ins');
+  const view = await call(db, 4, 'checkins_for', {});
+  check(view.people.some(p => p.name === 'Smith' && p.am && p.pm), 'Creative Head sees the check-ins');
+  const lv5 = await call(db, 6, 'checkins_for', {});
+  check(!lv5.people.some(p => p.team === 'Logo') && lv5.people.some(p => p.team === 'R&D'), 'Packaging lead sees own team and shared R&D, not Logo');
+  check(await fails_(call(db, 2, 'checkins_for', {}), /Not allowed/), 'the Client Manager cannot read designer check-ins');
+  check(await fails_(call(db, 5, 'save_team_report', { p: { achievements: '' }, p_submit: true }), /achieved/), 'empty team report cannot be submitted');
+  const tr = await call(db, 5, 'save_team_report', { p: { achievements: 'Two logos approved', tomorrow: 'Start Kanz' }, p_submit: true });
+  check(tr.status === 'submitted' && tr.counts && typeof tr.counts.active === 'number', 'team report saved with counts from the CRM');
+  check((await one(db, `select coalesce(sum(xp),0)::int s from arena_xp where person = $1 and rule_key = 'team_report'`, [uid(5)])).s === 15, 'team report +15 for the lead');
+  check((await call(db, 4, 'team_reports_list', {})).items.some(x => x.achievements === 'Two logos approved'), 'Creative Head reads the team report');
+  check((await call(db, 1, 'team_reports_list', {})).items.length === 1, 'Founder reads the team report');
+  check((await call(db, 6, 'team_reports_list', {})).items.length === 0, 'the other Team Lead does not see it');
+  check(await fails_(call(db, 2, 'team_reports_list', {}), /Not allowed/), 'the Client Manager cannot read team reports');
+  check(await fails_(asUser(db, uid(2), tx => tx.query('select * from team_reports'))), 'the Client Manager cannot read the table directly either');
+  check(await fails_(call(db, 7, 'team_reports_list', {}), /Not allowed/), 'designers cannot read team reports');
+  check(await fails_(call(db, 2, 'work_settings_set', { p: { am_due: '09:00' } }), /Owner/), 'only the Owner changes report times');
 
   // rule change applies from now on only
   await call(db, 1, 'arena_rule_set', { p_key: 'payment_entered', p_xp: 40, p_active: true });

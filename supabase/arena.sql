@@ -43,7 +43,15 @@ insert into arena_rules(key, version, label, roles, xp, daily_cap) values
  ('handover',        1, 'Confirmed brief handed to the creative team', '{crm}',        25, 0),
  ('payment_entered', 1, 'Payment entered',                          '{crm}',           20, 5),
  ('delivered',       1, 'Final files delivered',                    '{crm}',           30, 0),
- ('closed',          1, 'Project closed',                           '{crm}',           20, 0)
+ ('closed',          1, 'Project closed',                           '{crm}',           20, 0),
+ ('checkin_am',      1, 'Pre-lunch check-in',                       '{designer}',      10, 0),
+ ('checkin_pm',      1, 'End-of-day check-in',                      '{designer}',      10, 0),
+ ('project_update',  1, 'Project progress update',                  '{designer,lead}',  5, 6),
+ ('team_report',     1, 'Team daily report',                        '{lead}',          15, 0)
+on conflict (key, version) do nothing;
+-- upgrade 1: the two daily check-ins replace "report on every project every day"; project updates earn their own small XP
+insert into arena_rules(key, version, label, roles, xp, daily_cap, active, effective_from)
+select 'daily_reports', 2, label, roles, xp, daily_cap, false, now() from arena_rules where key = 'daily_reports' and version = 1
 on conflict (key, version) do nothing;
 
 -- ---------------------------------------------------------------- people in the Arena
@@ -309,6 +317,9 @@ begin
     end if;
     perform arena_award(r.who, 'submit_review', 'work_reports', r.id::text, 'submit:' || r.who || ':' || r.project_id || ':' || st, r.updated_at, r.project_id);
   end if;
+  if length(trim(r.note)) >= (select min_note from arena_settings where id = 1) then
+    perform arena_award(r.who, 'project_update', 'work_reports', r.id::text, 'pupd:' || r.who || ':' || r.project_id || ':' || r.day, r.updated_at, r.project_id);
+  end if;
   if arena_is_workday(r.who, r.day) then
     select x.due, x.done into d, dn from arena_day_status(r.who, r.day) x;
     if d > 0 and dn >= d then
@@ -425,6 +436,37 @@ begin
   return new;
 end $$;
 
+-- check-ins: a day's value for the league (on time 1, late 0.5, missing 0 per slot)
+create or replace function arena_checkin_day(p_person uuid, p_day date, out submitted int, out value numeric, out complete boolean) language sql stable as $$
+  select count(*) filter (where status = 'submitted')::int,
+         coalesce(sum(case when status = 'submitted' and not late then 1 when status = 'submitted' then 0.5 else 0 end), 0)::numeric,
+         count(*) filter (where status = 'submitted') = 2
+  from daily_checkins where person = p_person and day = p_day
+$$;
+create or replace function arena_t_checkin() returns trigger language plpgsql as $$
+begin
+  begin
+    if new.status = 'submitted' then
+      perform arena_award(new.person, case when new.slot = 'am' then 'checkin_am' else 'checkin_pm' end, 'daily_checkins', new.id::text,
+                          'checkin:' || new.person || ':' || new.day || ':' || new.slot, coalesce(new.submitted_at, now()), null, case when new.late then 'late' else '' end);
+    end if;
+  exception when others then insert into arena_errors(source, message) values ('daily_checkins', sqlerrm); end;
+  return new;
+end $$;
+create or replace function arena_t_team_report() returns trigger language plpgsql as $$
+begin
+  begin
+    if new.status = 'submitted' then
+      perform arena_award(new.lead, 'team_report', 'team_reports', new.id::text, 'teamrep:' || new.lead || ':' || new.day, coalesce(new.submitted_at, now()));
+    end if;
+  exception when others then insert into arena_errors(source, message) values ('team_reports', sqlerrm); end;
+  return new;
+end $$;
+drop trigger if exists arena_checkin on daily_checkins;
+create trigger arena_checkin after insert or update on daily_checkins for each row execute function arena_t_checkin();
+drop trigger if exists arena_team_report on team_reports;
+create trigger arena_team_report after insert or update on team_reports for each row execute function arena_t_team_report();
+
 drop trigger if exists arena_xp_fx on arena_xp;
 create trigger arena_xp_fx after insert on arena_xp for each row execute function arena_t_xp();
 drop trigger if exists arena_report on work_reports;
@@ -453,11 +495,10 @@ begin
   pstart := arena_day_of(s.pilot_start);
   for d in select g::date from generate_series(greatest(p_week, pstart)::timestamp, least(p_week + 6, p_today)::timestamp, interval '1 day') g loop
     if not arena_is_workday(p_person, d) then continue; end if;
-    select st.due, st.done into x from arena_day_status(p_person, d) st;
-    if x.due = 0 then continue; end if;
-    if d = arena_today() and x.done < x.due then continue; end if;
-    elig := elig + 1; upd := upd + least(1, x.done::numeric / x.due); due_total := due_total + x.due; done_total := done_total + least(x.done, x.due);
-    if x.done >= x.due then done_days := done_days + 1; end if;
+    select ck.submitted, ck.value, ck.complete into x from arena_checkin_day(p_person, d) ck;
+    if d = arena_today() and not x.complete then continue; end if;   -- today counts once both check-ins are in
+    elig := elig + 1; upd := upd + x.value / 2; due_total := due_total + 2; done_total := done_total + x.submitted;
+    if x.complete then done_days := done_days + 1; end if;
     select coalesce(sum(w), 0) as w, coalesce(sum(w * ok), 0) as o into x from (
       select arena_effort(h.service) w, case when (d - h.start_date + 1) > arena_due_day(h.stage, h.service) then 0 else 1 end ok
       from arena_due(p_person, d) h
@@ -500,9 +541,8 @@ begin
   pstart := arena_day_of(s.pilot_start);
   for d in select g::date from generate_series(p_today::timestamp, greatest(pstart, p_today - 90)::timestamp, interval '-1 day') g loop
     if not arena_is_workday(p_person, d) then continue; end if;
-    select st.due, st.done into x from arena_day_status(p_person, d) st;
-    if x.due = 0 then continue; end if;
-    if x.done >= x.due then n := n + 1;
+    select ck.complete into x from arena_checkin_day(p_person, d) ck;
+    if x.complete then n := n + 1;
     elsif d = p_today then continue;
     else exit; end if;
   end loop;
@@ -519,7 +559,7 @@ language sql stable as $$
   from profiles pr
   left join arena_players pl on pl.person = pr.id
   cross join lateral (select arena_score(pr.id, p_week, p_today) sc) z
-  where pr.active and pr.role in ('designer','lead') and not coalesce(pl.excluded, false)
+  where pr.active and pr.role = 'designer' and not coalesce(pl.excluded, false)
 $$;
 
 -- ranked rows of a week: the stored snapshot once final, otherwise worked out now
@@ -576,15 +616,21 @@ begin
   select * into s from arena_settings where id = 1;
   if not s.enabled then return jsonb_build_object('enabled', false, 'role', pr.role); end if;
   select * into pl from arena_players where person = me;
-  cohort := pr.role in ('designer','lead') and not coalesce(pl.excluded, false);
+  cohort := pr.role = 'designer' and not coalesce(pl.excluded, false);
 
   -- missions: built only from real work that is due now
   if pr.role in ('designer','lead') then
-    select count(*) as due, count(*) filter (where exists (select 1 from work_reports w where w.project_id = p.id and w.who = me and w.day = t and length(trim(w.note)) >= s.min_note)) as done
-      into x from projects p where p.designer_id = me and p.meeting_at is not null and p.stage in ('brief','direction','concepts','revisions');
-    if x.due > 0 then
-      missions := missions || jsonb_build_object('key', 'daily', 'title', 'Post today''s work reports', 'sub', x.done || ' of ' || x.due || ' done',
-        'xp', arena_rule_xp('daily_reports'), 'done', x.done >= x.due, 'tab', 'today', 'urgent', x.done < x.due);
+    if pr.role = 'designer' and arena_is_workday(me, t) then
+      missions := missions || coalesce((select jsonb_agg(jsonb_build_object('key', 'checkin:' || sl.slot, 'title', case when sl.slot = 'am' then 'Pre-lunch check-in' else 'End-of-day check-in' end,
+          'sub', 'Due ' || to_char(sl.due, 'HH12:MI AM'), 'xp', arena_rule_xp('checkin_' || sl.slot),
+          'done', exists (select 1 from daily_checkins c where c.person = me and c.day = t and c.slot = sl.slot and c.status = 'submitted'),
+          'tab', 'arena', 'action', 'checkin:' || sl.slot, 'urgent', sl.slot = 'am' or (now() at time zone 'Asia/Kolkata')::time > sl.due - interval '2 hours') order by sl.slot)
+        from (select 'am'::text slot, am_due due from work_settings where id = 1 union all select 'pm', pm_due from work_settings where id = 1) sl), '[]'::jsonb);
+    end if;
+    if pr.role = 'lead' and arena_is_workday(me, t) then
+      missions := missions || jsonb_build_object('key', 'teamreport', 'title', 'Team daily report', 'sub', 'Due ' || to_char((select lead_due from work_settings where id = 1), 'HH12:MI AM'),
+        'xp', arena_rule_xp('team_report'), 'done', exists (select 1 from team_reports r where r.lead = me and r.day = t and r.status = 'submitted'),
+        'tab', 'arena', 'action', 'teamreport', 'urgent', true);
     end if;
     missions := missions || coalesce((select jsonb_agg(jsonb_build_object('key', 'back:' || v.id, 'title', 'Changes asked on ' || p.client, 'sub', left(v.review_note, 120),
         'xp', 0, 'done', false, 'tab', 'today', 'project_id', p.id, 'urgent', true))
@@ -709,6 +755,23 @@ begin
   insert into arena_appeals(person, week, message) values (auth.uid(), p_week, left(trim(p_message), 1000));
 end $$;
 
+-- Logo vs Packaging: average weekly points of the team's ranked (public, not provisional) designers. Needs 2+ to count.
+create or replace function arena_team_board(p_week date default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare wk date := arena_week_of(coalesce(p_week, arena_today())); rows jsonb;
+begin
+  if app_role() is null then raise exception 'Not allowed'; end if;
+  if not (select enabled from arena_settings where id = 1) then return jsonb_build_object('enabled', false); end if;
+  with r as (select p.team, x.score from arena_ranked(wk) x join profiles p on p.id = x.person where x.rank is not null and p.team in ('Logo','Packaging')),
+       t as (select tm.team, (select count(*) from r where r.team = tm.team) n, (select round(avg(r.score)) from r where r.team = tm.team)::int pts
+             from (values ('Logo'), ('Packaging')) tm(team)),
+       k as (select team, case when n >= 2 then pts end pts, n < 2 provisional from t),
+       k2 as (select k.*, case when not provisional then rank() over (partition by provisional order by pts desc) end rk from k)
+  select jsonb_agg(jsonb_build_object('team', team, 'points', pts, 'provisional', provisional, 'rank', rk) order by provisional, pts desc nulls last)
+    into rows from k2;
+  return jsonb_build_object('enabled', true, 'week_start', wk, 'teams', rows);
+end $$;
+
 -- ---------------------------------------------------------------- Owner: Arena Control Center
 create or replace function arena_admin() returns jsonb
 language plpgsql security definer set search_path = public as $$
@@ -719,11 +782,11 @@ begin
   -- report completion this week (only days that count, so it matches the score)
   if s.pilot_start is not null then
     for c in select pr.id from profiles pr left join arena_players pl on pl.person = pr.id
-              where pr.active and pr.role in ('designer','lead') and not coalesce(pl.excluded, false) loop
+              where pr.active and pr.role = 'designer' and not coalesce(pl.excluded, false) loop
       for d in select g::date from generate_series(greatest(wk, arena_day_of(s.pilot_start))::timestamp, (t - 1)::timestamp, interval '1 day') g loop
         if not arena_is_workday(c.id, d) then continue; end if;
-        select st.due, st.done into x from arena_day_status(c.id, d) st;
-        due := due + x.due; done := done + least(x.done, x.due);
+        select ck.submitted into x from arena_checkin_day(c.id, d) ck;
+        due := due + 2; done := done + x.submitted;
       end loop;
     end loop;
   end if;
@@ -907,13 +970,13 @@ revoke all on all sequences in schema public from anon;
 do $$ declare f text; begin
   foreach f in array array['arena_today()','arena_day_of(timestamptz)','arena_day_start(date)','arena_week_of(date)','arena_live(timestamptz)',
     'arena_effort(text)','arena_rule_xp(text)','arena_levels()','arena_level(numeric)','arena_title(int)','arena_display(uuid)','arena_can_celebrate(uuid)',
-    'arena_celebrate(uuid,text,text,text)','arena_t_xp()','arena_feed_ranks()','arena_due_day(text,text)','arena_award(uuid,text,text,text,text,timestamptz,uuid,text)','arena_reverse(text,text,uuid)',
+    'arena_celebrate(uuid,text,text,text)','arena_t_xp()','arena_feed_ranks()','arena_checkin_day(uuid,date)','arena_t_checkin()','arena_t_team_report()','arena_due_day(text,text)','arena_award(uuid,text,text,text,text,timestamptz,uuid,text)','arena_reverse(text,text,uuid)',
     'arena_is_workday(uuid,date)','arena_due(uuid,date)','arena_day_status(uuid,date)','arena_process_report(work_reports)','arena_process_log(project_log)',
     'arena_process_payment(payments)','arena_process_discovery(discovery,uuid,timestamptz)','arena_t_report()','arena_t_log()','arena_t_payment()',
     'arena_t_discovery()','arena_t_project()','arena_score(uuid,date,date)','arena_points(numeric,numeric,numeric,numeric)','arena_streak(uuid,date)','arena_cohort(date,date)','arena_ranked(date)'] loop
     execute 'revoke execute on function ' || f || ' from public, anon, authenticated';
   end loop;
-  foreach f in array array['arena_board(date)','arena_me()','arena_review_queue()','arena_review(bigint,boolean,text)','arena_set_me(boolean,text,boolean)','arena_feed(bigint)',
+  foreach f in array array['arena_board(date)','arena_team_board(date)','arena_me()','arena_review_queue()','arena_review(bigint,boolean,text)','arena_set_me(boolean,text,boolean)','arena_feed(bigint)',
     'arena_appeal(date,text)','arena_admin()','arena_settings_set(jsonb)','arena_rule_set(text,int,boolean)','arena_player_set(uuid,boolean)',
     'arena_day_off_set(date,uuid,text,boolean)','arena_appeal_answer(bigint,text,text)','arena_xp_reverse(bigint,text)','arena_reconcile()'] loop
     execute 'revoke execute on function ' || f || ' from public, anon';
