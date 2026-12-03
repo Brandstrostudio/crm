@@ -54,6 +54,12 @@ export function insightsOf(s) {
   const out = [], m = s.money, p = s.projects, l = s.leads, r = s.reporting;
   const conv = l.received ? Math.round(l.won / l.received * 100) : null;
   const income = Number(m.collected) + Number(m.other_income), profit = income - Number(m.expenses);
+  const ob = s.onboarded, ag = s.ageing;
+  if (ob && ob.pending > 0) out.push(`${rs(ob.pending)} is still pending on ${ob.with_pending} project(s) onboarded in this period (${ob.collected_pct ?? 0}% of their value is paid).`);
+  if (ob && ob.no_advance > 0) out.push(`${ob.no_advance} project(s) started with no payment at all. Take the advance before Day 1.`);
+  if (ob && ob.advance_pct !== null && ob.count >= 3 && ob.advance_pct < 50) out.push(`Advance at the start averaged ${ob.advance_pct}% of the value. Asking for 50% up front protects cash flow.`);
+  if (ag && ag.d61_90.amount + ag.d90.amount > 0) out.push(`${rs(ag.d61_90.amount + ag.d90.amount)} has been pending for more than 60 days (${ag.d61_90.n + ag.d90.n} project(s)). Old balances get harder to collect every week.`);
+  if (ag && ag.delivered_unpaid.amount > 0) out.push(`${rs(ag.delivered_unpaid.amount)} is pending on ${ag.delivered_unpaid.n} project(s) already delivered.`);
   if (l.not_called > 0) out.push(`${l.not_called} open leads were never called. Calling new leads within the first hour is the cheapest way to win more deals.`);
   if (l.quote_no_reply > 0) out.push(`${l.quote_no_reply} quotations have had no reply for 3+ days. A follow-up round this week (call + WhatsApp) can recover some of them.`);
   if (conv !== null && l.received >= 10 && conv < 15) out.push(`Only ${conv}% of leads became deals (${l.won} of ${l.received}). Check which source sends the best leads and spend ads money there.`);
@@ -100,6 +106,7 @@ async function makePdf(s, period, projects) {
   // key numbers as boxes
   const kpis = [['Collected', rs(m.collected)], ['Money left after expenses', rs(profit)], ['Still to collect', rs(m.outstanding)], ['New projects', `${p.new} (${rs(p.new_value)})`], ['Completed', `${p.delivered} (${rs(p.delivered_value)})`], ['Lead to deal', conv], ['Check-ins sent', ckPct], ['Late now', p.late_now]];
   const bw = (W - 2 * M - 3 * 10) / 4;
+  if (s.onboarded) kpis.splice(3, 1, ['Onboarded', `${s.onboarded.count} (${rs(s.onboarded.value)})`]);
   kpis.forEach((k, i) => { const x = M + (i % 4) * (bw + 10), yy = y + Math.floor(i / 4) * 62; pdf.setFillColor(243, 242, 252); pdf.roundedRect(x, yy, bw, 52, 8, 8, 'F'); pdf.setFont('helvetica', 'bold'); pdf.setFontSize(12.5); pdf.text(String(k[1]), x + 10, yy + 22, { maxWidth: bw - 16 }); pdf.setFont('helvetica', 'normal'); pdf.setFontSize(8.5); grey(); pdf.text(k[0], x + 10, yy + 40); ink(); });
   y += 2 * 62 + 10; pdf.setFontSize(10.5);
   h2('What to do next (from these numbers)');
@@ -113,6 +120,22 @@ async function makePdf(s, period, projects) {
   row('Average days to deliver', p.avg_days_to_deliver ?? 'n/a'); row('Cancelled', p.cancelled);
   row('Active now', p.active, 'now'); row('Urgent now', p.urgent, 'now'); row('Late now', p.late_now, 'now'); row('Client deadline passed, not delivered', p.client_deadline_missed, 'now');
   row('Waiting for the discovery call', p.discovery_pending, 'now'); row('Active, no designer yet', p.unassigned, 'now'); row('Delete requests waiting for you', s.pending_deletes, 'now');
+  if (s.onboarded) {
+    const ob = s.onboarded, ag = s.ageing;
+    h2('Projects onboarded in the period (Day 1 in the period)');
+    row('Projects onboarded', ob.count, `value ${rs(ob.value)}`); row('Average project value', ob.avg_value ? rs(ob.avg_value) : 'n/a');
+    row('Advance taken at the start', rs(ob.advance), ob.advance_pct !== null ? ob.advance_pct + '% of value' : '');
+    row('Paid so far on them', rs(ob.paid), ob.collected_pct !== null ? ob.collected_pct + '% of value' : '');
+    row('Balance still pending on them', rs(ob.pending), `${ob.with_pending} project(s)`);
+    row('Fully paid', `${ob.fully_paid} / ${ob.count - ob.cancelled}`); row('Started with no payment', ob.no_advance);
+    row('Delivered', ob.delivered, ob.delivered_unpaid ? `${ob.delivered_unpaid} with balance open` : ''); row('Still in progress', ob.in_progress);
+    row('Delivered on time (client deadline)', ob.with_deadline ? `${ob.on_time} / ${ob.with_deadline}` : 'n/a'); row('Cancelled', ob.cancelled, ob.cancelled ? rs(ob.cancelled_value) : '');
+    Object.entries(ob.by_service || {}).sort((a, b) => b[1].n - a[1].n).forEach(([k, v]) => row('   ' + k, v.n, `${rs(v.value)} · pending ${rs(v.pending)}`));
+    Object.entries(ob.by_source || {}).sort((a, b) => b[1].n - a[1].n).forEach(([k, v]) => row('   from ' + k, v.n, rs(v.value)));
+    if (ag) { h2('All pending balances by age (now)');
+      [['0-30 days', ag.d0_30], ['31-60 days', ag.d31_60], ['61-90 days', ag.d61_90], ['Over 90 days', ag.d90]].forEach(([k, b]) => row(k, rs(b.amount), `${b.n} project(s)`));
+      row('Total pending', rs(ag.total), `${ag.count} project(s)`); row('of which already delivered', rs(ag.delivered_unpaid.amount), `${ag.delivered_unpaid.n} project(s)`); }
+  }
   h2('Projects by stage (now)');
   Object.keys(STAGE).forEach(k => row(STAGE[k], p.by_stage[k] || 0));
   const live = projects.filter(x => !['done', 'off'].includes(x.st.state) && x.risk);

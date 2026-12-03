@@ -448,6 +448,20 @@ const both = async (db, n, days) => { for (const d of days) { await checkin(db, 
   const st = await call(db, 1, 'owner_stats', { p_from: addDays(T, -30), p_to: T });
   check(st.days === 31 && 'expenses' in st.money && 'collected_all_time' in st.money && 'trainings' in st.reporting, 'founder statistics for any date range');
   check(await fails_(call(db, 1, 'owner_stats', { p_from: T, p_to: addDays(T, -1) }), /before/), 'end before start refused');
+  // monthly report: projects onboarded this month, their pending balance, KPIs, trend
+  await call(db, 2, 'create_project', { p_client: 'Onboard Test', p_phone: '', p_brand: 'OT', p_service: 'Logo', p_total: 10000, p_advance: 3000, p_start: T, p_designer: uid(9), p_lead: uid(5) });
+  const mo = await call(db, 4, 'monthly_report', {});
+  const row = mo.onboarded.find(x => x.client === 'Onboard Test');
+  check(!!row && row.value === 10000 && row.advance === 3000 && row.pending === 7000 && row.status === 'Balance pending' && row.work === 'In progress', 'monthly report lists a project onboarded this month with its pending balance');
+  check(mo.onboard.count >= 1 && mo.onboard.pending >= 7000 && mo.onboard.advance >= 3000 && mo.onboard.by_service.Logo && typeof mo.onboard.collected_pct === 'number', 'onboarded KPIs: count, value, advance, pending, service mix');
+  check(mo.trend.length === 6 && mo.trend[5].onboarded === mo.onboard.count && mo.ageing && mo.ageing.total >= 7000 && typeof mo.cash.received === 'number' && mo.cash.from_new >= 3000, '6-month trend, balance ageing and cash received');
+  check(mo.prev && typeof mo.prev.count === 'number', 'last month for comparison');
+  const mol = await call(db, 5, 'monthly_report', {});
+  check(mol.onboarded.some(x => x.client === 'Onboard Test') && mol.onboarded.every(x => x.value === null && x.pending === null) && !('pending' in mol.onboard) && !('by_service' in mol.onboard) && mol.ageing === null && mol.cash === null && mol.trend.every(x => x.value === null), 'Team Lead sees onboarded work and counts, never amounts');
+  check(!(await call(db, 7, 'monthly_report', {})).onboarded.some(x => x.client === 'Onboard Test'), 'a designer sees only own onboarded projects');
+  const os2 = await call(db, 1, 'owner_stats', { p_from: addDays(T, -30), p_to: T });
+  check(os2.onboarded.count >= 1 && os2.onboarded.pending >= 7000 && os2.ageing.total >= 7000, 'founder statistics include onboarded projects and balance ageing');
+  check(await fails_(call(db, 1, 'onboard_kpis', { p_from: T, p_to: T })) && await fails_(call(db, 1, 'balance_ageing', {})), 'the KPI helpers cannot be called from the app');
   console.log('part C done');
 }
 

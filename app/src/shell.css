@@ -153,3 +153,9 @@ b.due{color:#b42318}
 .round.sm{width:30px;height:30px;box-shadow:none;background:#eeecfb}.round.sm:disabled{opacity:.35}.round.flip svg{transform:rotate(180deg)}
 .cta.ghostcta{background:#fff;color:var(--indigo);box-shadow:var(--shadow)}
 .pdfbar input[type=date]{width:auto;min-width:140px}
+/* monthly report v3 */
+.mo-ob{align-items:flex-start}.mo-ob small{display:block}.mo-pills{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.mo-kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;margin-bottom:6px}
+.mo-kpi{background:#fff;border-radius:18px;padding:12px 14px;box-shadow:var(--shadow);min-width:0}.mo-kpi b{display:block;font-size:20px;overflow-wrap:anywhere}
+.mo-kpi span{display:block;font-size:12.5px;color:var(--mut);font-weight:600}.mo-kpi small{display:block;font-size:11.5px;color:var(--mut);margin-top:2px}
+tr.mo-cur td{background:#f3f1fd;font-weight:700}

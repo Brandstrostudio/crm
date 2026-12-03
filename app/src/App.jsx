@@ -29,7 +29,7 @@ const PAGE = {
   today: ['My day', 'Your projects and today\'s work report.'],
   team: ['Team', 'Everyone who can log in, and what they can see.'],
   hr: ['HR & Admin', 'Attendance, leave, cash book and salaries.'],
-  monthly: ['Monthly report', 'Who completed which projects, and what is waiting for payment.'],
+  monthly: ['Monthly report', 'Projects onboarded and the balance pending on them, work completed, payments, and the KPIs.'],
   arena: ['Arena', 'Your day, your progress and the league.'],
   reports: ['Reports', 'Daily check-ins and Team Lead reports.']
 };

@@ -100,3 +100,9 @@ Honest limits:
 - "Money left" only counts expenses entered in the cash book.
 
 Go-live (needs the Founder's OK): backup → apply `upgrade1.sql`, `arena.sql`, `upgrade2.sql`, `upgrade3.sql` on live in one transaction → build and deploy → check `pg_cron` → set R&D / intern tracks.
+
+### Monthly report v3 (4 Dec 2026, founder request)
+- New **Onboarded** tab (default): every project whose Day 1 is in the month, with work status (In progress / Delivered / On hold / Cancelled) and payment status (Paid / Balance pending / No payment yet). Owner, Client Manager and Creative Head see value, advance, paid and pending. Others see status only.
+- **KPIs & trend** tab: onboarded count and value vs last month, average project value, advance % at the start, % paid so far, balance pending, fully paid, no payment yet, delivered (and delivered with balance open), on time vs client deadline, average days to deliver, cancelled; money received in the month (from this month's projects vs older ones, refunds); by service; by lead source; all pending balances by age (0–30 / 31–60 / 61–90 / 90+ days, and already delivered); last 6 months (onboarded, delivered, value, pending now, money received); plain-sentence notes from the numbers.
+- The founder report PDF has the same onboarded section and balance ageing, plus suggestions from them.
+- SQL: `onboard_kpis` and `balance_ageing` (internal, not callable from the app) and `monthly_report` v3, appended to `upgrade3.sql`. Tests: DB 181, browser 124.
