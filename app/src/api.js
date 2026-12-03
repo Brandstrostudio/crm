@@ -181,3 +181,4 @@ export const trainings = from => rpc('trainings_list', { p_from: from || null })
 export const publishQuestions = (sections, note) => rpc('discovery_template_publish', { p_sections: sections, p_note: note || '' });
 export const hrAccounts = (from, to) => rpc('hr_accounts', { p_from: from || null, p_to: to || null });
 export const hrRemind = (title, body, due) => rpc('hr_remind', { p_title: title, p_body: body || '', p_due: due || null });
+export const toCollect = () => rpc('to_collect', {});

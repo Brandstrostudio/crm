@@ -712,18 +712,24 @@ revoke execute on function onboard_kpis(date, date, uuid[]) from public, anon, a
 revoke execute on function balance_ageing(uuid[]) from public, anon, authenticated;
 
 -- monthly report v3: completed work (as before) + projects onboarded in the month with their pending balance, KPIs,
--- cash received in the month, balance ageing and a 6-month trend. Amounts only for Owner, Client Manager and Creative Head.
+-- cash received in the month, balance ageing and a 6-month trend.
+-- Owner decision 4 Dec 2026: amounts earned / received / project values are FOUNDER ONLY. The Client Manager and Creative Head
+-- see only what is still to be collected (pending balances, per client). Team Leads and designers see status only.
 create or replace function monthly_report(p_month date default null) returns jsonb
 language plpgsql stable security definer set search_path = public as $$
 declare m0 date := date_trunc('month', coalesce(p_month, (now() at time zone 'Asia/Kolkata')::date))::date; m1 date; me uuid := auth.uid();
-        money boolean := app_is('owner','crm','head'); t0 timestamptz; t1 timestamptz; ids uuid[]; ob jsonb; prev jsonb;
-        hide text[] := array['value','advance','paid','pending','cancelled_value','avg_value','advance_pct','collected_pct','by_service','by_source'];
+        money boolean := app_is('owner'); collect boolean := app_is('owner','crm','head'); t0 timestamptz; t1 timestamptz; ids uuid[]; ob jsonb; prev jsonb;
+        hide text[] := array['value','advance','paid','cancelled_value','avg_value','advance_pct','collected_pct','by_source'];
 begin
   if not app_is('owner','crm','head','lead','designer') then raise exception 'Not allowed'; end if;
   m1 := (m0 + interval '1 month')::date; t0 := m0::timestamp at time zone 'Asia/Kolkata'; t1 := m1::timestamp at time zone 'Asia/Kolkata';
   ids := array(select p.id from projects p where p.archived_at is null and (app_is('owner','crm','head') or (app_is('lead') and (p.lead_id = me or p.designer_id = me)) or (app_is('designer') and p.designer_id = me)));
   ob := onboard_kpis(m0, m1 - 1, ids); prev := onboard_kpis((m0 - interval '1 month')::date, m0 - 1, ids);
-  if not money then ob := ob - hide; prev := prev - hide; end if;
+  if not money then   -- Client Manager / Creative Head keep pending (and the service split of pending); everyone else: counts only
+    ob := (ob - hide) || jsonb_build_object('by_service', (select coalesce(jsonb_object_agg(key, value - 'value'), '{}'::jsonb) from jsonb_each(ob->'by_service')));
+    prev := prev - hide - 'by_service';
+    if not collect then ob := ob - 'pending' - 'by_service'; prev := prev - 'pending'; end if;
+  end if;
   return (with scope as (select p.* from projects p where p.id = any(ids)),
     fin as (
       select s.id, coalesce(m.total, 0) total, coalesce((select sum(amount) from payments y where y.project_id = s.id), 0) paid
@@ -739,36 +745,63 @@ begin
       select s.id, s.code, s.client, s.service, s.designer_id, s.stage, s.start_date, s.due_date, f.total, f.paid,
              coalesce((select sum(amount) from payments y where y.project_id = s.id and y.kind = 'advance'), 0) adv
       from scope s join fin f on f.id = s.id where s.start_date >= m0 and s.start_date < m1)
-    select jsonb_build_object('month', m0, 'money', money,
+    select jsonb_build_object('month', m0, 'money', money, 'collect', collect,
       'people', (select coalesce(jsonb_agg(x order by x->>'name'), '[]'::jsonb) from (
           select jsonb_build_object('name', coalesce(pr.name, 'Not assigned'), 'completed', count(*),
                  'value', case when money then sum(d.total) end, 'collected', case when money then sum(least(d.paid, d.total)) end,
-                 'pending', case when money then sum(greatest(d.total - d.paid, 0)) end,
+                 'pending', case when collect then sum(greatest(d.total - d.paid, 0)) end,
                  'payment_pending', count(*) filter (where d.total - d.paid > 0)) x
           from done d left join profiles pr on pr.id = d.designer_id group by pr.name) q),
       'completed', (select coalesce(jsonb_agg(jsonb_build_object('code', d.code, 'client', d.client, 'service', d.service, 'designer', (select name from profiles where id = d.designer_id),
             'done_at', d.done_at, 'stage', d.stage, 'status', case when d.total - d.paid > 0 then 'Payment pending' else 'Paid' end,
-            'value', case when money then d.total end, 'paid', case when money then d.paid end, 'pending', case when money then greatest(d.total - d.paid, 0) end) order by d.done_at desc), '[]'::jsonb) from done d),
+            'value', case when money then d.total end, 'paid', case when money then d.paid end, 'pending', case when collect then greatest(d.total - d.paid, 0) end) order by d.done_at desc), '[]'::jsonb) from done d),
       'waiting_payment', (select coalesce(jsonb_agg(jsonb_build_object('code', w.code, 'client', w.client, 'service', w.service, 'designer', (select name from profiles where id = w.designer_id),
-            'since', w.stage_since, 'value', case when money then w.total end, 'pending', case when money then greatest(w.total - w.paid, 0) end) order by w.stage_since), '[]'::jsonb) from waiting w),
+            'since', w.stage_since, 'value', case when money then w.total end, 'pending', case when collect then greatest(w.total - w.paid, 0) end) order by w.stage_since), '[]'::jsonb) from waiting w),
       'onboarded', (select coalesce(jsonb_agg(jsonb_build_object('code', o.code, 'client', o.client, 'service', o.service, 'designer', (select name from profiles where id = o.designer_id),
             'start_date', o.start_date, 'due_date', o.due_date, 'stage', o.stage,
             'work', case when o.stage in ('delivered','closed') then 'Delivered' when o.stage = 'cancelled' then 'Cancelled' when o.stage = 'hold' then 'On hold' else 'In progress' end,
             'status', case when o.stage = 'cancelled' then 'Cancelled' when o.total > 0 and o.paid >= o.total then 'Paid' when o.paid <= 0 then 'No payment yet' else 'Balance pending' end,
             'value', case when money then o.total end, 'advance', case when money then o.adv end, 'paid', case when money then o.paid end,
-            'pending', case when money then greatest(o.total - o.paid, 0) end) order by o.start_date, o.code), '[]'::jsonb) from onb o),
+            'pending', case when collect then greatest(o.total - o.paid, 0) end) order by o.start_date, o.code), '[]'::jsonb) from onb o),
       'onboard', ob, 'prev', prev,
       'cash', case when money then jsonb_build_object(
           'received', (select coalesce(sum(y.amount), 0) from payments y where y.project_id = any(ids) and y.at >= t0 and y.at < t1),
           'from_new', (select coalesce(sum(y.amount), 0) from payments y join projects p on p.id = y.project_id where y.project_id = any(ids) and y.at >= t0 and y.at < t1 and p.start_date >= m0 and p.start_date < m1),
           'from_old', (select coalesce(sum(y.amount), 0) from payments y join projects p on p.id = y.project_id where y.project_id = any(ids) and y.at >= t0 and y.at < t1 and p.start_date < m0),
           'refunds', (select coalesce(-sum(y.amount), 0) from payments y where y.project_id = any(ids) and y.at >= t0 and y.at < t1 and y.kind = 'refund')) end,
-      'ageing', case when money then balance_ageing(ids) end,
+      'ageing', case when collect then balance_ageing(ids) end,
       'trend', (select coalesce(jsonb_agg(jsonb_build_object('month', g.mm, 'onboarded', (k->>'count')::int, 'delivered', (k->>'delivered')::int,
-            'value', case when money then (k->>'value')::numeric end, 'pending', case when money then (k->>'pending')::numeric end,
+            'value', case when money then (k->>'value')::numeric end, 'pending', case when collect then (k->>'pending')::numeric end,
             'received', case when money then (select coalesce(sum(y.amount), 0) from payments y where y.project_id = any(ids)
                          and y.at >= g.mm::timestamp at time zone 'Asia/Kolkata' and y.at < (g.mm + interval '1 month')::timestamp at time zone 'Asia/Kolkata') end) order by g.mm), '[]'::jsonb)
           from (select gs::date mm from generate_series(m0 - interval '5 months', m0::timestamp, interval '1 month') gs) g
           cross join lateral (select onboard_kpis(g.mm, (g.mm + interval '1 month')::date - 1, ids) k) kk))
   );
 end $$;
+
+-- what is still to be collected, client by client (Founder, Client Manager, Creative Head) — the list they work from to bring the money in fast.
+-- Only pending balances: no project values, no money received.
+create or replace function to_collect() returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare t0 timestamptz := date_trunc('month', (now() at time zone 'Asia/Kolkata')::date)::timestamp at time zone 'Asia/Kolkata';
+begin
+  if not app_is('owner','crm','head') then raise exception 'Not allowed'; end if;
+  return (with b as (
+      select p.id, p.code, p.client, p.service, p.stage, p.start_date, p.designer_id, coalesce(m.total, 0) total,
+             coalesce(m.total, 0) - coalesce(s.paid, 0) bal, s.last_at, (now() at time zone 'Asia/Kolkata')::date - p.start_date age
+      from projects p left join project_money m on m.project_id = p.id
+      left join (select project_id, sum(amount) paid, max(at) last_at from payments group by project_id) s on s.project_id = p.id
+      where p.archived_at is null and p.stage <> 'cancelled')
+    select jsonb_build_object(
+      'total', (select coalesce(sum(bal), 0) from b where bal > 0),
+      'count', (select count(*) from b where bal > 0),
+      'delivered', (select coalesce(sum(bal), 0) from b where bal > 0 and stage in ('delivered','closed')),
+      'final_stage', (select coalesce(sum(bal), 0) from b where bal > 0 and stage = 'payment'),
+      'over_60', (select coalesce(sum(bal), 0) from b where bal > 0 and age > 60),
+      'cleared_this_month', (select count(*) from b where total > 0 and bal <= 0 and last_at >= t0),
+      'items', (select coalesce(jsonb_agg(jsonb_build_object('id', id, 'code', code, 'client', client, 'service', service, 'stage', stage, 'start_date', start_date, 'age', age,
+                 'pending', bal, 'last_paid_at', last_at, 'designer', (select name from profiles where id = b.designer_id))
+                 order by (stage in ('delivered','closed','payment')) desc, bal desc), '[]'::jsonb) from b where bal > 0)));
+end $$;
+revoke execute on function to_collect() from public, anon;
+grant execute on function to_collect() to authenticated;

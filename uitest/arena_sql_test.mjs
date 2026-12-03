@@ -286,8 +286,10 @@ const both = async (db, n, days) => { for (const d of days) { await checkin(db, 
   check((await one(db, `select name from profiles where id = $1`, [uid(9)])).name === 'Smith K', 'own name updated');
   await call(db, 2, 'move_stage', { pid: p4, p_stage: 'closed' });
   const p4code = (await one(db, 'select code from projects where id = $1', [p4])).code;
-  const mr = await call(db, 4, 'monthly_report', {});
-  check(mr.money === true && mr.completed.some(x => x.code === p4code && x.value === 8000 && x.status === 'Paid'), 'Creative Head monthly report: completed project with value and Paid');
+  const mr = await call(db, 1, 'monthly_report', {});
+  check(mr.money === true && mr.completed.some(x => x.code === p4code && x.value === 8000 && x.status === 'Paid'), 'Founder monthly report: completed project with value and Paid');
+  const mrh = await call(db, 4, 'monthly_report', {});
+  check(mrh.money === false && mrh.collect === true && mrh.completed.some(x => x.code === p4code && x.value === null && x.pending === 0 && x.status === 'Paid'), 'Creative Head monthly report: pending only, no project values');
   const mrl = await call(db, 5, 'monthly_report', {});
   check(mrl.money === false && mrl.completed.every(x => x.value === null && x.paid === null) && JSON.stringify(mrl).indexOf('"value":1') < 0, 'Team Lead monthly report: no amounts');
   check((await call(db, 9, 'monthly_report', {})).completed.every(x => x.designer === 'Smith K'), 'designer sees only own projects');
@@ -450,12 +452,26 @@ const both = async (db, n, days) => { for (const d of days) { await checkin(db, 
   check(await fails_(call(db, 1, 'owner_stats', { p_from: T, p_to: addDays(T, -1) }), /before/), 'end before start refused');
   // monthly report: projects onboarded this month, their pending balance, KPIs, trend
   await call(db, 2, 'create_project', { p_client: 'Onboard Test', p_phone: '', p_brand: 'OT', p_service: 'Logo', p_total: 10000, p_advance: 3000, p_start: T, p_designer: uid(9), p_lead: uid(5) });
-  const mo = await call(db, 4, 'monthly_report', {});
+  const mo = await call(db, 1, 'monthly_report', {});
   const row = mo.onboarded.find(x => x.client === 'Onboard Test');
   check(!!row && row.value === 10000 && row.advance === 3000 && row.pending === 7000 && row.status === 'Balance pending' && row.work === 'In progress', 'monthly report lists a project onboarded this month with its pending balance');
   check(mo.onboard.count >= 1 && mo.onboard.pending >= 7000 && mo.onboard.advance >= 3000 && mo.onboard.by_service.Logo && typeof mo.onboard.collected_pct === 'number', 'onboarded KPIs: count, value, advance, pending, service mix');
   check(mo.trend.length === 6 && mo.trend[5].onboarded === mo.onboard.count && mo.ageing && mo.ageing.total >= 7000 && typeof mo.cash.received === 'number' && mo.cash.from_new >= 3000, '6-month trend, balance ageing and cash received');
   check(mo.prev && typeof mo.prev.count === 'number', 'last month for comparison');
+  for (const who of [2, 4]) {   // Client Manager and Creative Head: only what is still to be collected (owner decision 4 Dec 2026)
+    const mc = await call(db, who, 'monthly_report', {});
+    const rc = mc.onboarded.find(x => x.client === 'Onboard Test');
+    const founderOnly = ['value', 'advance', 'paid', 'avg_value', 'advance_pct', 'collected_pct', 'cancelled_value', 'by_source'].filter(k => k in mc.onboard);
+    check(mc.money === false && mc.collect === true && rc.pending === 7000 && rc.value === null && rc.advance === null && rc.paid === null && !founderOnly.length
+      && mc.onboard.pending >= 7000 && Object.values(mc.onboard.by_service).every(v => !('value' in v) && 'pending' in v) && mc.cash === null && mc.ageing.total >= 7000
+      && mc.trend.every(t => t.value === null && t.received === null && t.pending !== null) && mc.people.every(p => p.value === null && p.collected === null) && !('value' in mc.prev),
+      `${who === 2 ? 'Client Manager' : 'Creative Head'}: pending balances only, no money received or project values`);
+  }
+  const tc = await call(db, 2, 'to_collect', {});
+  const tci = tc.items.find(x => x.client === 'Onboard Test');
+  check(tc.total >= 7000 && tci && tci.pending === 7000 && !('total' in tci) && !('paid' in tci) && typeof tc.cleared_this_month === 'number', 'to-collect list: client by client, pending only');
+  check((await call(db, 4, 'to_collect', {})).count === tc.count, 'Creative Head gets the same to-collect list');
+  check(await fails_(call(db, 5, 'to_collect', {})) && await fails_(call(db, 7, 'to_collect', {})) && await fails_(call(db, 13, 'to_collect', {})), 'Team Leads, designers and HR do not get the to-collect list');
   const mol = await call(db, 5, 'monthly_report', {});
   check(mol.onboarded.some(x => x.client === 'Onboard Test') && mol.onboarded.every(x => x.value === null && x.pending === null) && !('pending' in mol.onboard) && !('by_service' in mol.onboard) && mol.ageing === null && mol.cash === null && mol.trend.every(x => x.value === null), 'Team Lead sees onboarded work and counts, never amounts');
   check(!(await call(db, 7, 'monthly_report', {})).onboarded.some(x => x.client === 'Onboard Test'), 'a designer sees only own onboarded projects');

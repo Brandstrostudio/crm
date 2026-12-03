@@ -3,7 +3,7 @@
 Live web app that replaced Brandstro's Google Sheets portals. Owner: Zameel (founder, non-technical).
 **Rules for whoever continues this work (human or Claude Code):**
 - Reply to Zameel in **English** (he writes Tamil sometimes). Guide him **one step at a time**; he is not technical and sends screenshots.
-- Never put money in front of anyone except **Owner and Client Manager (CRM)**. Sales sees only own sales totals. Team leads, Creative Head and designers never see money.
+- Money rule (owner decision 4 Dec 2026, upgrade branch): income, money received, project values and company totals are **Founder only**. The Client Manager (CRM) sees per-client amounts needed to enter payments and send reminders, and, with the Creative Head, **only what is still to be collected** (pending balances, client by client: monthly report "To collect", RPC `to_collect`). HR (Founder's PA) sees the accounts. Sales sees only own sales totals. Team leads and designers never see money.
 - Do not commit passwords, `config.js`, or the backup/ingest secrets.
 
 ## Stack (current, working)

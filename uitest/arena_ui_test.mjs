@@ -158,10 +158,13 @@ await o.locator('label.chk:has-text("Arena switched on") input').check(); await 
 await nav(h, 'Arena'); const tileW2 = await h.evaluate(() => Math.min(...[...document.querySelectorAll('.wk-tiles .wk-tile')].map(e => e.getBoundingClientRect().width)));
 check(tileW2 > 140, `"Today" tiles are laid out properly (narrowest ${Math.round(tileW2)} px)`);
 await nav(h, 'Monthly report');
-check((await h.innerText('body')).includes('Balance pending on them') && (await h.innerText('body')).includes('₹'), 'Creative Head monthly report shows amounts');
+const hb = await h.innerText('body');
+await shot(h, 'u3-head-tocollect');
+check(hb.includes('Still to collect') && hb.includes('Balance pending on them') && await h.locator('.mo-tc').count() >= 1, 'Creative Head monthly report opens on "To collect", client by client');
+check(!hb.includes('Value onboarded') && !hb.includes('Money received'), 'Creative Head does not see income or project values');
 await h.click('.hr-seg button:has-text("KPIs")'); await h.waitForTimeout(500);
 const hk = await h.innerText('body');
-check(hk.includes('Advance at the start') && hk.includes('All pending balances by age') && hk.includes('Last 6 months') && await h.locator('table.t tbody tr').count() >= 6, 'monthly KPIs: advance, balance ageing, 6-month trend');
+check(hk.includes('All pending balances by age') && hk.includes('Last 6 months') && hk.includes('Pending now') && !hk.includes('Advance at the start') && !hk.includes('Money received') && !hk.includes('Average project value'), 'Creative Head KPIs: pending, ageing and trend only (founder data hidden)');
 await shot(h, 'u3-monthly-kpis');
 check(await noOverflow(h), 'monthly KPIs fit the screen');
 await h.click('.hr-seg button:has-text("Onboarded")'); await h.waitForTimeout(400);
@@ -290,6 +293,15 @@ check((await rest(o, 'projects?select=archived_at&client=eq.Vel%20Textiles'))[0]
 await o.locator('.wi:has-text("Vel Textiles") button:has-text("Restore")').click(); await o.waitForTimeout(1300);
 check((await rest(c, 'projects?select=id&client=eq.Vel%20Textiles')).length === 1, 'founder restores the project');
 await nav(o, 'Projects'); check(await o.locator('.tile:has-text("At risk")').count() === 1, 'Projects page has an At risk tile');
+// founder sees all the money in the monthly report; Client Manager gets the "still to collect" tile on Arena
+await nav(o, 'Monthly report'); await o.click('.hr-seg button:has-text("KPIs")'); await o.waitForTimeout(600);
+const okp = await o.innerText('body');
+check(okp.includes('Advance at the start') && okp.includes('Money received in') && okp.includes('Value onboarded'), 'Founder monthly KPIs show income, values and advance');
+await nav(c, 'Arena'); check((await c.innerText('body')).includes('Still to collect'), 'Client Manager Arena shows how much is still to collect');
+await nav(c, 'Monthly report'); const cb = await c.innerText('body');
+check(cb.includes('Ready to collect now') && !cb.includes('Value onboarded') && !cb.includes('Money received'), 'Client Manager monthly report: to collect only');
+await c.locator('.mo-tc').first().click(); await c.waitForTimeout(1000);
+check(await c.locator('.detailpane h3, #sheet h3').count() >= 1, 'tapping a client in To collect opens the project');
 // discovery question editor
 await nav(c, 'Discovery'); await c.click('button:has-text("Edit questions")'); await c.waitForSelector('.qe-panel');
 await c.locator('.qe-q textarea').first().fill('In one sentence, what does your business do, and who is it for?');

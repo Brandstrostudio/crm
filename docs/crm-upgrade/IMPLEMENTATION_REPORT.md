@@ -106,3 +106,9 @@ Go-live (needs the Founder's OK): backup → apply `upgrade1.sql`, `arena.sql`, 
 - **KPIs & trend** tab: onboarded count and value vs last month, average project value, advance % at the start, % paid so far, balance pending, fully paid, no payment yet, delivered (and delivered with balance open), on time vs client deadline, average days to deliver, cancelled; money received in the month (from this month's projects vs older ones, refunds); by service; by lead source; all pending balances by age (0–30 / 31–60 / 61–90 / 90+ days, and already delivered); last 6 months (onboarded, delivered, value, pending now, money received); plain-sentence notes from the numbers.
 - The founder report PDF has the same onboarded section and balance ageing, plus suggestions from them.
 - SQL: `onboard_kpis` and `balance_ageing` (internal, not callable from the app) and `monthly_report` v3, appended to `upgrade3.sql`. Tests: DB 181, browser 124.
+
+### Money visibility change (4 Dec 2026, founder decision)
+- Founder only: money received, project values, value onboarded, average value, advance %, paid %, service/source values, income trend, founder report.
+- Client Manager and Creative Head: only what is still to be collected. New **To collect** tab (their default in the monthly report): total still to collect, ready to collect now (final payment stage + delivered), pending over 60 days, clients fully paid this month (a count), and the client-by-client list (oldest/ready first, tap to open the project). Also a "Still to collect" tile on their Arena page. Pending columns stay in the other tabs; value/received columns are gone for them.
+- Database enforces it: `monthly_report` returns `money` (Founder) and `collect` (Founder, Client Manager, Creative Head) and blanks the rest; new RPC `to_collect()` returns pending only. Tests: DB 187, browser 129.
+- Note: the Client Manager still sees each client's total and paid on the project page, because he enters the payments.

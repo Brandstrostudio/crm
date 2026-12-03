@@ -176,17 +176,20 @@ export function ReportsView({ role, projects, today }) {
 
 // ------------------------------------------------------------------ "today" block for roles without check-ins
 export function RoleToday({ role, projects, data, setTab, setSheet, act }) {
+  const [tc, setTc] = useState(null);
+  useEffect(() => { if (['owner', 'crm', 'head'].includes(role)) api.toCollect().then(setTc).catch(() => setTc(null)); }, [role]);
+  const collectTile = tc ? <button key="tc" className={'tile wk-tile' + (tc.total > 0 ? ' urgent' : '')} onClick={() => setTab('monthly')}><div className="ic"><Icon n="rupee" /></div><b>{L.inr(tc.total)}</b><span>Still to collect · {tc.count} client(s)</span></button> : null;
   const active = projects.filter(isActive);
   const tile = (label, n, tab, ic, urgent) => <button key={label} className={'tile wk-tile' + (urgent && n ? ' urgent' : '')} onClick={() => setTab(tab)}><div className="ic"><Icon n={ic} /></div><b>{n}</b><span>{label}</span></button>;
   if (role === 'crm' || role === 'owner') {
     const disc = active.filter(p => !p.meeting_at).length, wait = active.filter(p => p.st.owner === 'Client' && p.stage !== 'payment').length;
     const pay = projects.filter(p => p.stage === 'payment').length, late = active.filter(p => p.st.state === 'late').length, silent = active.filter(p => p.st.state === 'silent').length;
-    return <><div className="tiles wk-tiles">{tile('Discovery calls pending', disc, 'discovery', 'phone', true)}{tile('Client silent — follow up', silent, 'projects', 'chat', true)}{tile('Waiting for client', wait, 'projects', 'clock')}{tile('Payment follow-up', pay, 'projects', 'rupee')}{tile('Late projects', late, 'projects', 'alert', true)}</div>
+    return <><div className="tiles wk-tiles">{tile('Discovery calls pending', disc, 'discovery', 'phone', true)}{tile('Client silent — follow up', silent, 'projects', 'chat', true)}{tile('Waiting for client', wait, 'projects', 'clock')}{tile('Payment follow-up', pay, 'projects', 'rupee')}{tile('Late projects', late, 'projects', 'alert', true)}{collectTile}</div>
       {role === 'crm' && <><h2>Follow-ups</h2><RemindersBox projects={projects} data={data} act={act} setSheet={setSheet} today={L.todayIST()} /></>}</>;
   }
   if (role === 'head') {
     const need = active.filter(p => !p.designer_id && p.meeting_at).length, late = active.filter(p => p.st.state === 'late').length, wait = active.filter(p => !p.meeting_at).length;
-    return <div className="tiles wk-tiles">{tile('Need a designer', need, 'assign', 'users', true)}{tile('Late projects', late, 'projects', 'alert', true)}{tile('Waiting for discovery', wait, 'assign', 'phone')}{tile('Check-ins & team reports', '›', 'reports', 'note')}</div>;
+    return <div className="tiles wk-tiles">{tile('Need a designer', need, 'assign', 'users', true)}{tile('Late projects', late, 'projects', 'alert', true)}{tile('Waiting for discovery', wait, 'assign', 'phone')}{tile('Check-ins & team reports', '›', 'reports', 'note')}{collectTile}</div>;
   }
   if (role === 'sales') {
     const leads = data.leads || [], today = L.todayIST();

@@ -159,3 +159,5 @@ b.due{color:#b42318}
 .mo-kpi{background:#fff;border-radius:18px;padding:12px 14px;box-shadow:var(--shadow);min-width:0}.mo-kpi b{display:block;font-size:20px;overflow-wrap:anywhere}
 .mo-kpi span{display:block;font-size:12.5px;color:var(--mut);font-weight:600}.mo-kpi small{display:block;font-size:11.5px;color:var(--mut);margin-top:2px}
 tr.mo-cur td{background:#f3f1fd;font-weight:700}
+.mo-tc{width:100%;border:0;background:none;text-align:left;cursor:pointer;color:var(--ink);font:inherit}.mo-tc:hover{background:#f8f7fd}.mo-tc small{display:block}
+.mo-kpi.due-k b{color:var(--red)}
