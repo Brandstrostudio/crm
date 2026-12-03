@@ -76,6 +76,7 @@ if (process.env.ARENA_DEMO) {
     const mine = (await db.query(`select id from projects where designer_id = $1 and stage in ('brief','direction','concepts','revisions')`, [id(Number(who))])).rows;
     for (const [k, d] of days.entries()) {
       if (skip.includes(k) || new Date(d + 'T00:00:00Z').getUTCDay() === 0) continue;
+      for (const slot of ['am', 'pm']) await db.query(`insert into daily_checkins(person,day,slot,entries,note,status,submitted_at,late) values ($1,$2,$3,'[]','Worked on concepts and colours','submitted', ($2::date::timestamp + interval '12 hours') at time zone 'Asia/Kolkata', $4) on conflict do nothing`, [id(Number(who)), d, slot, slot === 'pm' && Number(who) === 9 && k % 3 === 0]);
       for (const p of mine) await db.query(`insert into work_reports(project_id,who,day,status,note,updated_at) values ($1,$2,$3,'working','Worked on concept sketches and colour options', ($3::date::timestamp + interval '12 hours') at time zone 'Asia/Kolkata')`, [p.id, id(Number(who)), d]);
     }
   }

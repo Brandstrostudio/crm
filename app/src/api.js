@@ -123,3 +123,12 @@ export const arenaDayOff = (day, person, note, remove) => rpc('arena_day_off_set
 export const arenaAppealAnswer = (id, status, answer) => rpc('arena_appeal_answer', { p_id: id, p_status: status, p_answer: answer || '' });
 export const arenaXpReverse = (id, reason) => rpc('arena_xp_reverse', { p_id: id, p_reason: reason });
 export const arenaReconcile = () => rpc('arena_reconcile', {});
+
+// ---------- Daily check-ins and team reports (upgrade 1) ----------
+export const myCheckins = from => rpc('my_checkins', { p_from: from || null });
+export const saveCheckin = (slot, entries, note, noWork, submit) => rpc('save_checkin', { p_slot: slot, p_entries: entries || [], p_note: note || '', p_no_work: !!noWork, p_submit: !!submit });
+export const checkinsFor = day => rpc('checkins_for', { p_day: day || null });
+export const saveTeamReport = (p, submit) => rpc('save_team_report', { p, p_submit: !!submit });
+export const teamReports = (from, to) => rpc('team_reports_list', { p_from: from || null, p_to: to || null });
+export const workSettingsSet = p => rpc('work_settings_set', { p });
+export const arenaTeamBoard = week => rpc('arena_team_board', { p_week: week || null });

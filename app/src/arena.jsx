@@ -5,6 +5,7 @@ import React, { useEffect, useState, useCallback, useRef } from 'react';
 import * as api from './api.js';
 import * as L from './logic.js';
 import { Icon, Field } from './ui.jsx';
+import { CheckinCards, TeamReportCard, RoleToday } from './work.jsx';
 import { confettiCannons, confettiRain, sparkBurst, fireworks, coinsTo, screenGlow, shake, bigFxOn, setBigFx } from './fx-engine.js';
 
 const pct = a => (a === null || a === undefined ? null : Math.round(Number(a) * 100));
@@ -79,7 +80,7 @@ export function ArenaStrip({ arena, setTab, setSheet, fx }) {
   );
 }
 
-export function MissionList({ missions, ticking = [], setTab, setSheet, compact }) {
+export function MissionList({ missions, ticking = [], setTab, setSheet, compact, onAction }) {
   const tk = new Set(ticking.map(m => m.key));
   if (!missions.length && !ticking.length) return <div className="fine">Nothing is due right now.</div>;
   return (
@@ -92,7 +93,7 @@ export function MissionList({ missions, ticking = [], setTab, setSheet, compact 
         </div>))}
       {missions.filter(m => !tk.has(m.key)).map(m => (
         <button key={m.key} className={'ar-mission' + (m.done ? ' done' : '') + (m.urgent && !m.done ? ' urgent' : '')}
-          onClick={() => { if (m.tab === 'projects' && m.project_id && setSheet) setSheet({ kind: 'project', id: m.project_id }); else setTab(m.tab); }}>
+          onClick={() => { if (m.action && onAction) onAction(m.action); else if (m.tab === 'projects' && m.project_id && setSheet) setSheet({ kind: 'project', id: m.project_id }); else setTab(m.tab); }}>
           <span className="ar-check" aria-hidden="true">{m.done ? <Icon n="check" size={14} /> : null}</span>
           <span className="ar-mt"><b>{m.title}</b>{m.sub && <small>{m.sub}</small>}</span>
           {m.xp > 0 && <span className="ar-xp">{m.done ? 'Earned' : `+${m.xp} XP`}</span>}
@@ -182,7 +183,7 @@ function ScoreExplained({ week }) {
   if (!week || !week.detail) return null;
   const d = week.detail;
   const rows = [
-    ['CRM updates', d.updates, `${d.updates.reports_done || 0} of ${d.updates.reports_due || 0} reports on working days`],
+    ['CRM updates', d.updates, `${d.updates.reports_done || 0} of ${d.updates.reports_due || 0} check-ins on working days (late ones count half)`],
     ['Work on time', d.work, 'Your projects in team stages that are not late (client waiting is not counted)'],
     ['Quality', d.quality, d.quality.reviewed ? `${d.quality.accepted} of ${d.quality.reviewed} reviews accepted` : 'No reviews decided yet'],
     ['Teamwork', d.teamwork, 'Not measured yet']];
@@ -195,7 +196,7 @@ function ScoreExplained({ week }) {
           <div className="ar-cat-top"><b>{name}</b><span>{c.weight}%</span><b className="ar-cat-v">{pct(c.attainment) === null ? 'Not counted' : pct(c.attainment) + '%'}</b></div>
           <Bar value={c.attainment} /><small>{help}</small>
         </div>))}
-      <div className="fine">{week.provisional ? `Provisional until you have ${d.min_days} working days with work due this week (${d.eligible_days} so far).` : `Based on ${d.eligible_days} working days this week.`} Holidays, days off and days with nothing due are skipped.</div>
+      <div className="fine">{week.provisional ? `Provisional until you have ${d.min_days} working days with work due this week (${d.eligible_days} so far).` : `Based on ${d.eligible_days} working days this week.`} Holidays and days off are skipped.</div>
     </div>
   );
 }
@@ -213,11 +214,13 @@ function LevelJourney({ xp }) {
 }
 
 function History({ items }) {
+  const [all, setAll] = useState(false);
   return (
     <div className="box">
       <h3>My XP history</h3>
       {!items.length && <div className="fine">No points yet. They appear here as soon as your work is saved.</div>}
-      {items.map((x, i) => <div className="att" key={i}><div><b>{x.label}</b><small className="dim">{x.project ? x.project + ' · ' : ''}{ago(x.at)}{x.note ? ' · ' + x.note : ''}</small></div><b className={x.xp < 0 ? 'ar-neg' : 'ar-pos'}>{x.xp > 0 ? '+' : ''}{x.xp}</b></div>)}
+      {items.length > 10 && <button className="lnk" style={{ padding: 0 }} onClick={() => setAll(a => !a)}>{all ? 'Show latest 10' : `Show all ${items.length}`}</button>}
+      {(all ? items : items.slice(0, 10)).map((x, i) => <div className="att" key={i}><div><b>{x.label}</b><small className="dim">{x.project ? x.project + ' · ' : ''}{ago(x.at)}{x.note ? ' · ' + x.note : ''}</small></div><b className={x.xp < 0 ? 'ar-neg' : 'ar-pos'}>{x.xp > 0 ? '+' : ''}{x.xp}</b></div>)}
     </div>
   );
 }
@@ -242,36 +245,94 @@ function MySettings({ arena, act }) {
   );
 }
 
-// ------------------------------------------------------------------ the Arena tab
-export function ArenaView({ arena, role, act, say, setTab, setSheet, reloadArena, fx }) {
-  if (role === 'owner') return <div className="dash ar"><ArenaControl act={act} say={say} reloadArena={reloadArena} />{arena && arena.enabled && <><h2>Leaderboard</h2><Leaderboard arena={arena} /></>}</div>;
-  if (!arena) return <div className="empty">Arena could not load. Your CRM work is not affected. <button className="lnk" onClick={reloadArena}>Try again</button></div>;
-  if (!arena.enabled) return <div className="empty">Arena is switched off right now.</div>;
-  const lv = L.levelOf(arena.xp_total), w = arena.week;
+// ------------------------------------------------------------------ the Arena tab = every role's home page
+// Top: today's real work for that role (check-ins, team report, queues). Below: Arena progress (when Arena is on).
+const LEAGUE_NOTE = { lead: 'Team Leads compete through their team (Logo vs Packaging), not on the individual board.', head: 'The Creative Head has private progress only; no public rank.', crm: 'The Client Manager has private progress only; no public rank.', sales: 'Private progress only.', hr: 'Private progress only.' };
+
+export function TeamBoard({ arena }) {
+  const [t, setT] = useState(null);
+  useEffect(() => { api.arenaTeamBoard(arena.week_start).then(setT).catch(() => setT({ teams: [] })); }, [arena.week_start, arena.xp_total]);
+  if (!t) return <div className="ar-skel" style={{ height: 110 }} />;
+  const teams = t.teams || [];
+  return (
+    <div className="ar-board ar-teams">
+      <div className="ar-boardhead"><div><h3>Team battle</h3><small>Average weekly points of each team's ranked designers</small></div></div>
+      <div className="ar-vs">
+        {['Logo', 'Packaging'].map((name, i) => { const x = teams.find(y => y.team === name) || {}; return (
+          <React.Fragment key={name}>
+            {i === 1 && <span className="ar-vs-x" aria-hidden="true">VS</span>}
+            <div className={'ar-team' + (x.rank === 1 ? ' lead' : '')}>
+              {x.rank === 1 && <Icon n="crown" size={18} />}
+              <b>{name === 'Logo' ? 'Logo team' : 'Packaging team'}</b>
+              <span className="ar-team-pts">{x.provisional || x.points == null ? '—' : x.points}</span>
+              <small>{x.provisional ? 'Not enough ranked designers yet' : x.rank ? `Rank #${x.rank}` : ''}</small>
+            </div>
+          </React.Fragment>); })}
+      </div>
+    </div>
+  );
+}
+
+function OwnerToday({ setTab }) {
+  const [c, setC] = useState(null), [t, setT] = useState(null);
+  useEffect(() => { api.checkinsFor().then(setC).catch(() => setC(null)); api.teamReports().then(setT).catch(() => setT(null)); }, []);
+  const el = c ? c.people.filter(p => p.workday && !p.off) : [];
+  const n = s => el.filter(p => p[s] && p[s].status === 'submitted').length;
+  const tr = t ? t.items.filter(x => x.day === t.today && x.status === 'submitted').length : null;
+  return (
+    <div className="tiles wk-tiles">
+      <button className="tile wk-tile" onClick={() => setTab('reports')}><div className="ic"><Icon n="clock" /></div><b>{c ? `${n('am')}/${el.length}` : '…'}</b><span>Pre-lunch check-ins today</span></button>
+      <button className="tile wk-tile" onClick={() => setTab('reports')}><div className="ic"><Icon n="check" /></div><b>{c ? `${n('pm')}/${el.length}` : '…'}</b><span>End-of-day check-ins today</span></button>
+      <button className="tile wk-tile" onClick={() => setTab('reports')}><div className="ic"><Icon n="users" /></div><b>{tr === null ? '…' : `${tr}/2`}</b><span>Team reports today</span></button>
+    </div>
+  );
+}
+
+export function ArenaView({ arena, role, profile, projects, data, act, say, setTab, setSheet, reloadArena, fx }) {
+  const [openKey, setOpenKey] = useState(null);
+  const on = !!(arena && arena.enabled);
+  const lv = on ? L.levelOf(arena.xp_total) : null, w = on ? arena.week : null;
+  const missions = on ? [...(arena.missions || [])].sort((a, b) => Number(a.done) - Number(b.done) || Number(b.urgent) - Number(a.urgent)) : [];
+  const onAction = k => setOpenKey(k);
   return (
     <div className="dash ar">
-      <section className="ar-hero">
-        <div className="ar-hero-l"><div className="ar-kicker">BRANDSTRO ARENA</div><h2>Work. Compete. Grow. Beyond.</h2><small>Week of {fmtWeek(arena.week_start)} · your real work earns points</small></div>
-        <div className="ar-hero-stats">
-          {arena.competes && <div><b>{w && !w.provisional && w.score !== null ? w.score : '—'}{fx && fx.rankUp && <span className="ar-rankup"><Icon n="up" size={12} />#{fx.rankUp.from}→#{fx.rankUp.to}</span>}</b><span>League points</span><small>{rankLine(w)}{gapLine(w) ? ' · ' + gapLine(w) : ''}</small></div>}
-          <div><b>Lv {lv.level}</b><span>{lv.title}</span><small>{lv.xp.toLocaleString('en-IN')} XP total</small></div>
-          <div><b>+{arena.xp_today}</b><span>XP today</span><small>{arena.xp_week} this week</small></div>
-          {arena.competes && <div><b>{arena.streak}</b><span>Day streak</span><small>working days in a row</small></div>}
+      <h2 className="wk-h">Today</h2>
+      {role === 'designer' && <CheckinCards profile={profile} projects={projects} act={act} openKey={openKey && openKey.startsWith('checkin:') ? openKey.slice(8) : null} onOpened={() => setOpenKey(null)} />}
+      {role === 'lead' && <TeamReportCard act={act} openKey={openKey === 'teamreport' ? 1 : null} onOpened={() => setOpenKey(null)} />}
+      {['crm', 'head', 'sales', 'owner'].includes(role) && <RoleToday role={role} projects={projects} data={data} setTab={setTab} setSheet={setSheet} />}
+      {role === 'owner' && <OwnerToday setTab={setTab} />}
+      {role === 'hr' && <div className="box fine" style={{ marginTop: 0 }}>Holidays and staff days off can be added in the Owner's Arena controls. HR tools come in a later phase.</div>}
+
+      {role !== 'owner' && !arena && <div className="box fine">Arena progress could not load. Your work above is not affected. <button className="lnk" onClick={reloadArena}>Try again</button></div>}
+      {on && role !== 'owner' && <>
+        <section className="ar-hero" style={{ marginTop: 20 }}>
+          <div className="ar-hero-l"><div className="ar-kicker">BRANDSTRO ARENA</div><h2>Work. Compete. Grow. Beyond.</h2><small>Week of {fmtWeek(arena.week_start)} · your real work earns points</small></div>
+          <div className="ar-hero-stats">
+            {arena.competes && <div><b>{w && !w.provisional && w.score !== null ? w.score : '—'}{fx && fx.rankUp && <span className="ar-rankup"><Icon n="up" size={12} />#{fx.rankUp.from}→#{fx.rankUp.to}</span>}</b><span>League points</span><small>{rankLine(w)}{gapLine(w) ? ' · ' + gapLine(w) : ''}</small></div>}
+            <div><b>Lv {lv.level}</b><span>{lv.title}</span><small>{lv.xp.toLocaleString('en-IN')} XP total</small></div>
+            <div><b>+{arena.xp_today}</b><span>XP today</span><small>{arena.xp_week} this week</small></div>
+            {arena.competes && <div><b>{arena.streak}</b><span>Day streak</span><small>working days with both check-ins</small></div>}
+          </div>
+        </section>
+        {LEAGUE_NOTE[role] && <div className="fine">{LEAGUE_NOTE[role]}</div>}
+        <div className="ar-grid">
+          <div>
+            <h2>Missions</h2>
+            <div className="box"><MissionList missions={missions} ticking={(fx && fx.ticking) || []} setTab={setTab} setSheet={setSheet} onAction={onAction} /></div>
+            {arena.competes && <><h2>My week</h2><ScoreExplained week={w} /></>}
+          </div>
+          <div>{['lead', 'head', 'owner'].includes(role) && <><h2>Teams</h2><TeamBoard arena={arena} /></>}<h2>Designer league</h2><Leaderboard arena={arena} /></div>
         </div>
-      </section>
-      {!arena.competes && <div className="box fine" style={{ marginTop: 14 }}>Your role has personal progress in this first version: XP, levels and missions. The weekly league is for designers and team leads for now.</div>}
-      <div className="ar-grid">
-        <div>
-          <h2>Today's missions</h2>
-          <div className="box"><MissionList missions={[...(arena.missions || [])].sort((a, b) => Number(a.done) - Number(b.done) || Number(b.urgent) - Number(a.urgent))} ticking={(fx && fx.ticking) || []} setTab={setTab} setSheet={setSheet} /></div>
-          {arena.competes && <><h2>My week</h2><ScoreExplained week={w} /></>}
+        <div className="ar-grid">
+          <div><LevelJourney xp={arena.xp_total} /><History items={arena.recent || []} /></div>
+          <div><MySettings key={`${arena.player.public}${arena.player.alias}${arena.player.celebrate}`} arena={arena} act={act} /></div>
         </div>
-        <div><h2>Leaderboard</h2><Leaderboard arena={arena} /></div>
-      </div>
-      <div className="ar-grid">
-        <div><LevelJourney xp={arena.xp_total} /><History items={arena.recent || []} /></div>
-        <div><MySettings key={`${arena.player.public}${arena.player.alias}${arena.player.celebrate}`} arena={arena} act={act} /></div>
-      </div>
+      </>}
+      {role === 'owner' && <>
+        {on && <div className="ar-grid"><div><h2>Teams</h2><TeamBoard arena={arena} /></div><div><h2>Designer league</h2><Leaderboard arena={arena} /></div></div>}
+        <h2>Arena controls</h2>
+        <ArenaControl act={act} say={say} reloadArena={reloadArena} />
+      </>}
     </div>
   );
 }
@@ -459,7 +520,7 @@ export function useArenaFx(arena, uid, pushCard, pushMoment) {
       const now = new Map((arena.missions || []).map(m => [m.key, m]));
       const done = (p.missions || []).filter(m => !m.done && (!now.has(m.key) || now.get(m.key).done));
       if (done.length) { setTicking(done.slice(0, 3)); setTimeout(() => setTicking([]), 1900); }
-      if (done.some(m => m.key === 'daily')) pushMoment({ kind: 'day', icon: 'flame', title: 'All reports done today!', sub: arena.streak > 1 ? `${arena.streak}-day streak · keep it going` : 'Great start' });
+      if (done.some(m => m.key === 'daily' || m.key === 'checkin:pm')) pushMoment({ kind: 'day', icon: 'flame', title: 'All reports done today!', sub: arena.streak > 1 ? `${arena.streak}-day streak · keep it going` : 'Great start' });
     } else {
       const seen = get('seen'), seenLv = Number(get('level')) || 0;
       if (seen) {

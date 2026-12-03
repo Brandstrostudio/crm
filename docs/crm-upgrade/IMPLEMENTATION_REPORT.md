@@ -35,8 +35,26 @@ Brief: `BRANDSTRO_CRM_UPGRADE_MASTER_PROMPT.md` (3 Dec 2026). Branch: `feature/c
 | Phase | Status |
 |---|---|
 | 0 Baseline | Done (this page) |
-| 1 Shell and reporting | In progress |
+| 1 Shell and reporting | **Done, tested locally (not live)** |
 | 2 CRM operations | Not started |
 | 3 Creative workflow | Not started |
 | 4 Risk and Arena | Not started |
 | 5 Management and release | Not started |
+
+## Phase 1 — what was built (3 Dec 2026)
+
+| Requirement | Status | Evidence |
+|---|---|---|
+| Left sidebar (desktop), icon-only mode, menu drawer (phone/tablet), Escape closes | Implemented, verified | `app/src/shell.jsx`, `shell.css`; browser test at 320–1440 px |
+| Arena first and default page for every role; direct link to a page the role cannot open goes to Arena | Implemented, verified | `App.jsx` tabs; test "CRM direct link to Reports goes back to Arena" |
+| Back button on every sheet and form; browser Back/Forward between pages, Back closes a sheet first; scroll kept per page | Implemented, verified | `ui.jsx` Sheet, `App.jsx` history handling; tests |
+| Two daily check-ins (pre-lunch 13:30, end of day 19:00 IST, owner-editable), drafts, late flag, edits recorded, no-work report, own projects prefilled, separate from project updates | Implemented, verified | `upgrade1.sql` (`save_checkin`), `work.jsx`; 107 DB checks |
+| Team Lead daily team report with CRM-derived counts; readable by the lead, Creative Head, Founder only (CRM refused at API, table and page) | Implemented, verified | `save_team_report`, `team_reports_list`; DB + browser tests |
+| Reports page (Founder, Creative Head, Team Leads: own team + R&D) | Implemented, verified | `ReportsView` |
+| Role home on Arena: designers (check-ins), leads (team report, team battle), CRM/Head/Sales (work tiles), Founder (compliance tiles, team battle, league, controls) | Implemented, verified | `ArenaView` |
+| Arena: designers-only individual league; Logo vs Packaging team board (aggregate only, 2+ ranked designers); check-ins drive the "updates" score and streak; project update +5 (cap 6/day), check-in +10 each, team report +15 | Implemented, verified | `arena.sql`; DB tests |
+| Reminders before/after the due time | **Not yet** (Phase 2: notification inbox + scheduler) | |
+
+**Bugs found and fixed while testing:** a sheet closing and a new page opening at the same moment could land on the old page (history race); sheets were under the phone header; "Add project"/"Add closed deal" sheets were not closed by browser Back.
+
+**Tests (local, fake Supabase on PGlite + Chrome):** database 107/107; new browser suite 69/69; logic 45/45; quote parser pass. Existing Python suites via `uitest/legacy_run_windows.mjs` (maps the old top menu to the sidebar and opens each role's old first page): p2 24/24, d 24/24, p5 17/18 (only "Discovery (2)" text — the count is now a badge), ui 43/44 (known wrong-password 400), q — same 3 failures as before the upgrade (stale tile name, "logo item" check, PDF page count needs Linux tools).

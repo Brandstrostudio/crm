@@ -7,8 +7,10 @@ import { Dashboard, TeamView, SalesView } from './views.jsx';
 import { AssignView, MyDay, isActive } from './team.jsx';
 import { QuotesView } from './quotes.jsx';
 import { DiscoveryView, DiscoveryList, DiscDoneSheet } from './discovery.jsx';
-import { ArenaStrip, ArenaView, XpBurst, useArenaFx, MomentQueue, FxCards, arenaTabFor } from './arena.jsx';
+import { ArenaStrip, ArenaView, XpBurst, useArenaFx, MomentQueue, FxCards } from './arena.jsx';
 import { confettiRain } from './fx-engine.js';
+import { Shell } from './shell.jsx';
+import { ReportsView } from './work.jsx';
 
 const PAGE = {
   home: ['Overview', 'How Brandstro is doing today.'],
@@ -21,7 +23,8 @@ const PAGE = {
   today: ['My day', 'Your projects and today\'s work report.'],
   team: ['Team', 'Everyone who can log in, and what they can see.'],
   hr: ['Team', 'Attendance and leave.'],
-  arena: ['Arena', 'Work. Compete. Grow. Beyond.']
+  arena: ['Arena', 'Your day, your progress and the league.'],
+  reports: ['Reports', 'Daily check-ins and Team Lead reports.']
 };
 const initials = s => (String(s || '?').trim().split(/\s+/).slice(0, 2).map(w => Array.from(w)[0] || '').join('') || '?').toUpperCase().normalize('NFKC');
 
@@ -48,7 +51,13 @@ function Login({ onDone }) {
 export default function App() {
   const [profile, setProfile] = useState(undefined);   // undefined = checking, null = signed out
   const [data, setData] = useState(null);
-  const [tab, setTab] = useState('');
+  const [tab, setTabState] = useState(() => decodeURIComponent((window.location.hash || '').slice(1)));
+  const scrolls = useRef({}), backPending = useRef(false), afterBack = useRef([]);
+  const whenSettled = useCallback(fn => { if (backPending.current) afterBack.current.push(fn); else fn(); }, []);
+  const setTab = useCallback(t => whenSettled(() => {
+    setTabState(cur => { scrolls.current[cur] = window.scrollY; return t; });
+    if (window.location.hash.slice(1) !== t) window.history.pushState({ tab: t }, '', '#' + t);
+  }), [whenSettled]);
   const [sheet, setSheet] = useState(null);             // { kind, ... }
   const [toast, setToast] = useState('');
   const [loading, setLoading] = useState(false);
@@ -67,19 +76,27 @@ export default function App() {
 
   const role = profile && !profile.none ? profile.role : null;
   const arenaOn = !!(arena && arena.enabled);
-  const tabs = useMemo(() => {
-    const t = {
-    owner: [['home', 'Home'], ['discovery', 'Discovery'], ['projects', 'Projects'], ['leads', 'Leads'], ['quotes', 'Quotes'], ['assign', 'Assign'], ['team', 'Team'], ['arena', 'Arena']],
-    crm: [['discovery', 'Discovery'], ['projects', 'Projects'], ['leads', 'Leads']],
-    sales: [['leads', 'Leads'], ['quotes', 'Quotes'], ['sales', 'My sales']],
-    head: [['assign', 'Assign'], ['projects', 'Projects']], lead: [['assign', 'Assign'], ['projects', 'Projects']], designer: [['today', 'My day'], ['projects', 'Projects']], hr: [['hr', 'Team']]
-  }[role] || [];
-    if (!arenaOn || role === 'owner') return t;
-    // Arena on: team leads also get My day (they design too), and the players get the Arena tab
-    const extra = role === 'lead' ? [['today', 'My day']] : [];
-    return ['designer', 'lead', 'head', 'crm'].includes(role) ? [...t.slice(0, 1), ...extra, ...t.slice(1), ['arena', 'Arena']] : t;
-  }, [role, arenaOn]);
-  useEffect(() => { if (role && !tabs.some(t => t[0] === tab)) setTab(tabs[0][0]); }, [role, tabs, tab]);
+  // Arena is first and the landing page for every role
+  const tabs = useMemo(() => ({
+    owner: [['arena', 'Arena'], ['home', 'Overview'], ['discovery', 'Discovery'], ['projects', 'Projects'], ['leads', 'Leads'], ['quotes', 'Quotes'], ['assign', 'Assign'], ['reports', 'Reports'], ['team', 'Team']],
+    crm: [['arena', 'Arena'], ['discovery', 'Discovery'], ['projects', 'Projects'], ['leads', 'Leads']],
+    sales: [['arena', 'Arena'], ['leads', 'Leads'], ['quotes', 'Quotes'], ['sales', 'My sales']],
+    head: [['arena', 'Arena'], ['assign', 'Assign'], ['projects', 'Projects'], ['reports', 'Reports']],
+    lead: [['arena', 'Arena'], ['assign', 'Assign'], ['today', 'My day'], ['projects', 'Projects'], ['reports', 'Reports']],
+    designer: [['arena', 'Arena'], ['today', 'My day'], ['projects', 'Projects']],
+    hr: [['arena', 'Arena'], ['hr', 'Team']]
+  }[role] || []), [role]);
+  // a link to a page this role cannot open (or no link): go to Arena, without adding a Back step
+  useEffect(() => { if (role && tabs.length && !tabs.some(t => t[0] === tab)) { setTabState(tabs[0][0]); window.history.replaceState({ tab: tabs[0][0] }, '', '#' + tabs[0][0]); } }, [role, tabs, tab]);
+  // browser Back / Forward: close an open sheet or discovery page first, then move between pages
+  useEffect(() => {
+    const f = () => {
+      setSheet(null); setDisc(null); setTabState(decodeURIComponent(window.location.hash.slice(1)));
+      backPending.current = false; afterBack.current.splice(0).forEach(fn => fn());
+    };
+    window.addEventListener('popstate', f); return () => window.removeEventListener('popstate', f);
+  }, []);
+  useEffect(() => { const y = scrolls.current[tab] || 0; requestAnimationFrame(() => window.scrollTo(0, y)); }, [tab]);
 
   const reloadArena = useCallback(() => api.arenaMe().then(setArena).catch(() => setArena(null)), []);
   const reload = useCallback(async () => {
@@ -169,35 +186,30 @@ export default function App() {
   if (!profile) return <Login onDone={p => { setData(null); setArena(null); setProfile(p); }} />;
   if (profile.none) return <div className="login"><img className="biglogo" src="./logo-full.png" alt="Brandstro" /><h1>Almost there</h1><p className="muted">Your login works, but your role is not set yet. Ask the owner to add you.</p><button className="btn ghost" onClick={async () => { await api.signOut(); setProfile(null); }}>Sign out</button></div>;
 
+  // sheets and the discovery page add a browser history step, so Back closes them and returns to the same list and scroll
   const openSheet = s => {
+    if (!s) { closeSheet(); return; }
     if (s && s.kind === 'project' && wide) { setSelected(s.id); setTab('projects'); window.scrollTo({ top: 0 }); return; }
-    setSheet(s);
+    whenSettled(() => { if (!(window.history.state && window.history.state.sheet)) window.history.pushState({ tab: window.location.hash.slice(1), sheet: 1 }, '', window.location.hash); setSheet(s); });
   };
-  const openQuote = l => { setSheet(null); setQPrefill(l); setTab('quotes'); window.scrollTo({ top: 0 }); };
-  const openDiscovery = pid => { setSheet(null); setDisc(pid); window.scrollTo({ top: 0 }); };
+  function closeSheet() { if (window.history.state && window.history.state.sheet) { if (!backPending.current) { backPending.current = true; window.history.back(); } } else setSheet(null); }
+  const openQuote = l => whenSettled(() => { setSheet(null); setQPrefill(l); setTab('quotes'); window.scrollTo({ top: 0 }); });
+  const openDiscovery = pid => whenSettled(() => { setSheet(null); window.history.pushState({ tab: window.location.hash.slice(1), disc: 1 }, '', window.location.hash); setDisc(pid); window.scrollTo({ top: 0 }); });
+  const closeDiscovery = () => { if (window.history.state && window.history.state.disc) window.history.back(); else setDisc(null); reload(); };
+  const signOut = async () => { await api.signOut(); setProfile(null); setData(null); setArena(null); setSelected(null); };
   const ctx = { openDiscovery, role, profile, data, projects, today, money, act, say, reload, arena, reloadArena, fx, setTab, setSheet: openSheet, wide, selected, setSelected, openQuote, qPrefill, clearPrefill: () => setQPrefill(null) };
   const waitingDisc = projects.filter(p => isActive(p) && !p.meeting_at).length;
   const pg = PAGE[tab] || ['', ''];
   const open = sheet && sheet.kind;
   return (
-    <>
-      <header className="top">
-        <div className="brandbox"><img className="lg-full" src="./logo-full.png" alt="Brandstro" /><img className="lg-mark" src="./mark.png" alt="Brandstro" /></div>
-        {tabs.length > 1 && <nav className="nav">{tabs.map(([k, label]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => { setDisc(null); setTab(k); }}>{label}{k === 'discovery' && waitingDisc > 0 ? ` (${waitingDisc})` : ''}</button>)}</nav>}
-        <div className="tools">
-          <button className="round" aria-label="Refresh" title="Refresh" onClick={reload}><Icon n="refresh" /></button>
-          <button className="round" aria-label="Sign out" title="Sign out" onClick={async () => { await api.signOut(); setProfile(null); setData(null); setArena(null); setSelected(null); }}><Icon n="out" /></button>
-          <div className="me"><b>{profile.name}</b><small>{L.titleOf(role, profile.team)}</small></div>
-          <div className="avatar" aria-hidden="true">{initials(profile.name)}</div>
-        </div>
-      </header>
+    <Shell tabs={tabs} tab={tab} setTab={k => { setDisc(null); setSheet(null); setTab(k); }} name={profile.name} title={L.titleOf(role, profile.team)} badges={{ discovery: waitingDisc }} onRefresh={reload} onSignOut={signOut}>
       {!disc && <div className="pagehead">
         <div><h2>{pg[0]}</h2><p>{pg[1]}</p></div>
-        {(role === 'owner' || role === 'crm') && tab === 'projects' && <button className="cta" onClick={() => setSheet({ kind: 'add' })}><Icon n="plus" /><span>Add project</span></button>}
-        {(role === 'owner' || role === 'crm') && tab === 'leads' && <button className="cta" onClick={() => setSheet({ kind: 'closed' })}><Icon n="plus" /><span>Add closed deal</span></button>}
+        {(role === 'owner' || role === 'crm') && tab === 'projects' && <button className="cta" onClick={() => openSheet({ kind: 'add' })}><Icon n="plus" /><span>Add project</span></button>}
+        {(role === 'owner' || role === 'crm') && tab === 'leads' && <button className="cta" onClick={() => openSheet({ kind: 'closed' })}><Icon n="plus" /><span>Add closed deal</span></button>}
       </div>}
       {loadErr && <div className="warnbox" style={{ margin: '8px 16px' }}>{loadErr}</div>}
-      {data && !disc && arenaOn && tab === arenaTabFor(role) && <ArenaStrip arena={arena} setTab={setTab} setSheet={openSheet} fx={fx} />}
+      {data && !disc && arenaOn && role === 'designer' && tab === 'today' && <ArenaStrip arena={arena} setTab={setTab} setSheet={openSheet} fx={fx} />}
       {!data && !loadErr && <div id="load">Loading...</div>}
       {data && !disc && tab === 'home' && <Dashboard {...ctx} />}
       {data && !disc && tab === 'projects' && <ProjectsView {...ctx} />}
@@ -209,21 +221,22 @@ export default function App() {
       {data && !disc && tab === 'sales' && <SalesView {...ctx} />}
       {data && !disc && tab === 'team' && <TeamView {...ctx} />}
       {data && !disc && tab === 'arena' && <ArenaView {...ctx} />}
-      {data && disc && <DiscoveryView {...ctx} pid={disc} onBack={() => { setDisc(null); reload(); }} />}
+      {data && !disc && tab === 'reports' && <ReportsView {...ctx} />}
+      {data && disc && <DiscoveryView {...ctx} pid={disc} onBack={closeDiscovery} />}
       {tab === 'hr' && !disc && <div className="empty">HR tools (attendance and leave) come in a later phase.</div>}
       {loading && data && <div className="spin" />}
-      <Sheet open={!!open} onClose={() => setSheet(null)}>
-        {open === 'project' && <ProjectSheet {...ctx} id={sheet.id} onClose={() => setSheet(null)} />}
-        {open === 'add' && <AddProjectSheet {...ctx} lead={sheet.lead} onClose={() => setSheet(null)} />}
-        {open === 'closed' && <ClosedDealSheet {...ctx} setSheet={setSheet} onClose={() => setSheet(null)} />}
-        {open === 'discdone' && <DiscDoneSheet {...ctx} id={sheet.id} onClose={() => setSheet(null)} />}
-        {open === 'lead' && <LeadSheet {...ctx} id={sheet.id} onClose={() => setSheet(null)} />}
+      <Sheet open={!!open} onClose={closeSheet}>
+        {open === 'project' && <ProjectSheet {...ctx} id={sheet.id} onClose={closeSheet} />}
+        {open === 'add' && <AddProjectSheet {...ctx} lead={sheet.lead} onClose={closeSheet} />}
+        {open === 'closed' && <ClosedDealSheet {...ctx} setSheet={setSheet} onClose={closeSheet} />}
+        {open === 'discdone' && <DiscDoneSheet {...ctx} id={sheet.id} onClose={closeSheet} />}
+        {open === 'lead' && <LeadSheet {...ctx} id={sheet.id} onClose={closeSheet} />}
       </Sheet>
       <Toast text={toast} />
       {fx.gain > 0 && <XpBurst key={arena && arena.xp_total} amount={fx.gain} onDone={fx.clearGain} />}
       <MomentQueue moments={moments} onDone={() => setMoments(ms => ms.slice(1))} />
       {cards.length > 0 && <FxCards cards={cards} onClose={id => setCards(cs => cs.filter(c => c.id !== id))} />}
-    </>
+    </Shell>
   );
 }
 

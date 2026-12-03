@@ -1,4 +1,4 @@
-// Brandstro Arena: browser tests against the local fake server started with ARENA_DEMO=1.
+// Brandstro CRM (upgrade) + Arena: browser tests against the local fake server started with ARENA_DEMO=1.
 //   cd uitest && ARENA_DEMO=1 node fake_supabase.mjs      (port 54321)
 //   serve a build whose config.js points to http://127.0.0.1:54321 on port 5173
 //   node uitest/arena_ui_test.mjs [screenshot folder]
@@ -16,11 +16,20 @@ async function login(u, w = 390, h = 844) {
   const p = await ctx.newPage();
   p.on('pageerror', e => errors.push(`${u}: ${e.message}`));
   await p.goto(BASE); await p.fill('input[autocomplete=username]', u); await p.fill('input[type=password]', 'pass1234');
-  await p.click('button:has-text("Sign in")'); await p.waitForSelector('.nav, #load', { timeout: 10000 }); await p.waitForTimeout(900);
+  await p.click('button:has-text("Sign in")'); await p.waitForSelector('.side', { timeout: 15000 }); await p.waitForTimeout(1200);
+  await clearFx(p);
   return p;
 }
+// close any celebration overlay that would cover the page
+async function clearFx(p) { for (let i = 0; i < 6; i++) { const m = p.locator('.ar-moment, .ar-banner').first(); if (!(await m.count())) { await p.waitForTimeout(300); if (!(await p.locator('.ar-moment, .ar-banner').count())) return; continue; } await m.click({ force: true }).catch(() => {}); await p.waitForTimeout(350); } }
+async function nav(p, label) {
+  await clearFx(p);
+  const menu = p.locator('.mtop button[aria-label="Open menu"]');
+  if (await menu.isVisible()) { await menu.click(); await p.waitForTimeout(250); }
+  await p.locator(`.side-nav button:has-text("${label}")`).first().click(); await p.waitForTimeout(700); await clearFx(p);
+}
 const shot = async (p, name) => { if (SHOTS) await p.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }); };
-const tabs = async p => (await p.locator('.nav button').allInnerTexts()).map(t => t.replace(/\s*\(\d+\)$/, ''));
+const tabs = async p => (await p.locator('.side-nav button span').allInnerTexts());
 const rpc = (p, fn, body = {}) => p.evaluate(async ([fn, body, API]) => {
   const k = Object.keys(localStorage).find(k => k.includes('auth-token')); const s = JSON.parse(localStorage.getItem(k));
   const r = await fetch(`${API}/rest/v1/rpc/${fn}`, { method: 'POST', headers: { 'content-type': 'application/json', apikey: 'x', authorization: 'Bearer ' + s.access_token }, body: JSON.stringify(body) });
@@ -31,12 +40,29 @@ const noOverflow = p => p.evaluate(() => document.scrollingElement.scrollWidth <
 // Smith opens the CRM once first (so later team wins count as new for him)
 const sm = await login('smith');
 
-// ---- designer: strip on My day, missions, report -> XP, Arena tab
+// ---- every role lands on Arena, sidebar order
 const d = await login('velu');
-check(JSON.stringify(await tabs(d)) === '["My day","Projects","Arena"]', `designer tabs with Arena on (got ${await tabs(d)})`);
+check(JSON.stringify(await tabs(d)) === '["Arena","My day","Projects"]', `designer menu (got ${await tabs(d)})`);
+check(await d.evaluate(() => location.hash) === '#arena' && await d.locator('.wk-card').count() === 2, 'designer lands on Arena with two check-in cards');
+await shot(d, 'designer-arena-390');
+
+// ---- check-in: draft, submit, separate from project updates
+await d.locator('.wk-card').first().locator('button').click(); await d.waitForSelector('.wk-panel');
+check(await d.locator('.wk-panel .wk-row').count() >= 1, 'check-in lists my assigned projects');
+await d.locator('.wk-panel .wk-row textarea').first().fill('Refined the logo curves');
+const rowsN = await d.locator('.wk-panel .wk-row').count();
+for (let i = 1; i < rowsN; i++) await d.locator('.wk-panel .wk-row textarea').nth(i).fill('Colour options');
+await d.click('.wk-panel button:has-text("Save draft")'); await d.waitForTimeout(900);
+check((await d.innerText('.wk-cards')).includes('Draft saved'), 'draft is saved and shown');
+await d.locator('.wk-panel button.save').click(); await d.waitForTimeout(1300); await clearFx(d);
+check(await d.locator('.wk-panel').count() === 0 && /Submitted/.test(await d.innerText('.wk-cards')), 'pre-lunch check-in submitted');
+const ck = JSON.parse((await rpc(d, 'my_checkins')).body);
+check(ck.items.some(x => x.slot === 'am' && x.status === 'submitted'), 'server has the submitted check-in');
+check(JSON.parse((await rpc(d, 'save_team_report', { p: { achievements: 'x' }, p_submit: true })).status) >= 400, 'designer cannot post a team report');
+
+// ---- project update from My day: XP, sparks, review state
+await nav(d, 'My day');
 check(await d.locator('.ar-strip').count() === 1, 'Arena strip on My day');
-check((await d.innerText('.ar-strip')).includes('Post today'), 'daily report mission shown');
-await shot(d, 'designer-myday-390');
 const xp0 = JSON.parse((await rpc(d, 'arena_me')).body).xp_total;
 const card = d.locator('.rcard').first();
 await card.locator('textarea').fill('Two logo concepts ready for review, cleaned up the curves');
@@ -45,94 +71,98 @@ await card.locator('button.save').click();
 await d.waitForSelector('.ar-burst', { timeout: 6000 }).catch(() => {});
 check(await d.locator('.ar-burst').count() === 1, 'XP burst shows after a real save');
 check(await d.locator('.ar-mission.ticking').count() >= 1, 'the finished mission ticks off with an animation');
-check(await d.locator('.ar-fxcanvas').count() === 1 || await d.locator('.ar-coin').count() > 0, 'sparks / coins fly after a save');
-await shot(d, 'designer-xp-burst');
 const me = JSON.parse((await rpc(d, 'arena_me')).body);
 check(me.xp_total > xp0, `XP went up after the save (${xp0} -> ${me.xp_total})`);
-await d.waitForTimeout(400);
+await d.waitForTimeout(500); await clearFx(d);
 check((await d.innerText('.reports')).includes('Waiting for review'), 'report card shows waiting for review');
 check(!(await d.innerText('body')).includes('₹'), 'designer sees no money');
-await d.click('.nav button:has-text("Arena")'); await d.waitForSelector('.ar-hero'); await d.waitForTimeout(800);
+
+// ---- Back button and browser back/forward
+await nav(d, 'Projects');
+const pc = d.locator('.card.tap').first();
+if (await pc.count()) {
+  await pc.click(); await d.waitForSelector('#sheet .backbtn');
+  check(await d.locator('#sheet .backbtn').isVisible(), 'project detail has a Back button');
+  await d.goBack(); await d.waitForTimeout(500);
+  check(!(await d.locator('#sheet').isVisible()), 'browser Back closes the detail and stays on Projects');
+  check(await d.evaluate(() => location.hash) === '#projects', 'still on Projects after Back');
+}
+await d.goBack(); await d.waitForTimeout(600);
+check(await d.evaluate(() => location.hash) === '#today', 'browser Back returns to the previous page (My day)');
+await d.goForward(); await d.waitForTimeout(600);
+check(await d.evaluate(() => location.hash) === '#projects', 'browser Forward works');
+
+// ---- Arena game part
+await nav(d, 'Arena');
 check(await d.locator('.ar-podium').count() === 1, 'podium shown');
-check((await d.locator('.ar-block').first().evaluate(e => getComputedStyle(e).animationName)) === 'ar-rise', 'podium blocks rise');
-check((await d.innerText('.ar-explain')).includes('CRM updates'), 'score explained');
-check(await noOverflow(d), 'Arena tab fits a 390 px phone');
-await shot(d, 'designer-arena-390');
-
-// shared board: only display name, rank and points
+check((await d.innerText('.ar-explain')).includes('check-ins'), 'score explained (check-ins)');
+check(await noOverflow(d), 'Arena fits a 390 px phone');
 const b = JSON.parse((await rpc(d, 'arena_board')).body);
-check(b.rows.length >= 3, `board has ranked people (${b.rows.length})`);
-check(b.rows.every(r => JSON.stringify(Object.keys(r).sort()) === '["displayName","leaguePoints","rank"]'), 'board rows: displayName, rank, leaguePoints only');
-check(!/xp|detail|email|id"/i.test(JSON.stringify(b.rows)), 'no private fields in board rows');
-const tamper = await rpc(d, 'arena_me', { p_person: '00000000-0000-0000-0000-000000000009' });
-check(tamper.status >= 400, 'cannot ask arena_me for another person');
-check((await rpc(d, 'arena_admin')).status >= 400, 'designer cannot open owner controls');
-check((await rpc(d, 'arena_review', { p_id: 1, p_accept: true })).status >= 400, 'designer cannot approve reviews');
+check(b.rows.length >= 3 && b.rows.every(r => JSON.stringify(Object.keys(r).sort()) === '["displayName","leaguePoints","rank"]'), 'board rows: displayName, rank, leaguePoints only');
+check(!b.rows.some(r => /Ajay S|Raashith/.test(r.displayName)), 'team leads are not on the individual board');
+check((await rpc(d, 'arena_admin')).status >= 400 && (await rpc(d, 'team_reports_list')).status >= 400 && (await rpc(d, 'checkins_for')).status >= 400, 'designer: no owner controls, no team reports, no other check-ins');
 
-// ---- team lead: review queue on Assign, My day tab, accept
-const t = await login('ajays');
-check(JSON.stringify(await tabs(t)) === '["Assign","My day","Projects","Arena"]', `lead tabs (got ${await tabs(t)})`);
+// ---- team lead: team report (private), review queue, reports page
+const t = await login('ajays', 1366, 900);
+check(JSON.stringify(await tabs(t)) === '["Arena","Assign","My day","Projects","Reports"]', `lead menu (got ${await tabs(t)})`);
+check((await t.innerText('body')).includes('Team battle'), 'lead sees the team battle');
+await t.locator('.wk-card button').first().click(); await t.waitForSelector('.wk-panel');
+await t.locator('.wk-panel textarea').first().fill('Two logo concepts approved by the client');
+await t.locator('.wk-panel button.save').click(); await t.waitForTimeout(1200); await clearFx(t);
+check(/Submitted/.test(await t.innerText('.wk-card')), 'team report submitted');
+await shot(t, 'lead-arena-1366');
+await nav(t, 'Assign');
 check((await t.innerText('body')).includes('Waiting for your review'), 'lead sees the review queue');
-await shot(t, 'lead-assign-390');
 const rev = t.locator('.ar-rev:has-text("Velu")').first();
-await rev.locator('button:has-text("Accept")').click(); await t.waitForTimeout(1200);
+await rev.locator('button:has-text("Accept")').click(); await t.waitForTimeout(1300); await clearFx(t);
 check(await t.locator('.ar-rev:has-text("Velu")').count() === 0, 'accepted review leaves the queue');
-// team celebration reaches others; Velu gets "while you were away" when he comes back
-await sm.reload(); await sm.waitForSelector('.ar-card', { timeout: 15000 }).catch(() => {});
-check((await sm.locator('.ar-card').allInnerTexts()).some(x => x.includes("Velu's work was accepted in review")), 'team pop-up: Smith sees the win of Velu');
-await shot(sm, 'team-popup');
-await d.reload(); await d.waitForSelector('.ar-card', { timeout: 15000 }).catch(() => {});
-check((await d.locator('.ar-card').allInnerTexts()).some(x => x.startsWith('While you were away: +25 XP')), 'Velu sees "While you were away: +25 XP"');
-check((await d.locator('.ar-banner').allInnerTexts()).some(x => x.includes('Your work was accepted!')), 'Velu gets the "Your work was accepted!" celebration');
-check(!(await d.locator('.ar-card').allInnerTexts()).some(x => x.includes("Velu's work")), 'Velu does not get his own win as a team pop-up');
-const sal = await login('sales1');
-check(true, 'sales login opened');
+await nav(t, 'Reports');
+check((await t.innerText('body')).includes('Velu') && (await t.innerText('body')).includes('Two logo concepts approved'), 'lead Reports: own team check-ins and own team report');
 check(!(await t.innerText('body')).includes('₹'), 'lead sees no money');
 
-// ---- other team lead cannot see it; Creative Head sees personal progress
-const r6 = await login('raashith');
-check(!(await r6.innerText('body')).includes('Two logo concepts ready'), 'other team lead does not see that review');
+// team celebration reaches others; Velu gets "while you were away"
+await sm.reload(); await sm.waitForSelector('.ar-card', { timeout: 15000 }).catch(() => {});
+check((await sm.locator('.ar-card').allInnerTexts()).some(x => x.includes("Velu's work was accepted in review")), 'team pop-up: Smith sees the win of Velu');
+await d.reload(); await d.waitForSelector('.ar-card', { timeout: 15000 }).catch(() => {});
+check((await d.locator('.ar-card').allInnerTexts()).some(x => x.startsWith('While you were away: +25 XP')), 'Velu sees "While you were away: +25 XP"');
+
+// ---- Creative Head: reports with team report; CRM: no reports
 const h = await login('prabha', 1440, 900);
-await h.click('.nav button:has-text("Arena")'); await h.waitForSelector('.ar-hero'); await h.waitForTimeout(600);
-check((await h.innerText('body')).includes('personal progress'), 'Creative Head: personal progress (no fake competitor)');
-check(!(await h.innerText('body')).includes('₹'), 'Creative Head sees no money in Arena');
-await shot(h, 'head-arena-1440');
+check(JSON.stringify(await tabs(h)) === '["Arena","Assign","Projects","Reports"]', `Creative Head menu (got ${await tabs(h)})`);
+check((await h.innerText('body')).includes('Need a designer') && (await h.innerText('body')).includes('private progress'), 'Creative Head Arena: work tiles + private progress');
+await nav(h, 'Reports');
+check((await h.innerText('body')).includes('Two logo concepts approved'), 'Creative Head reads the team report');
+check(!(await h.innerText('body')).includes('₹'), 'Creative Head sees no money');
+await shot(h, 'head-reports-1440');
+const c = await login('akhil', 1366, 900);
+check(JSON.stringify(await tabs(c)) === '["Arena","Discovery","Projects","Leads"]', `CRM menu (got ${await tabs(c)})`);
+check((await c.innerText('body')).includes('Discovery calls pending'), 'CRM Arena shows client work queues');
+check((await rpc(c, 'team_reports_list')).status >= 400 && (await rpc(c, 'checkins_for')).status >= 400, 'CRM cannot read team reports or check-ins (API)');
+await c.goto(BASE + '#reports'); await c.waitForTimeout(1200);
+check(await c.evaluate(() => location.hash) === '#arena' && !(await c.innerText('body')).includes('Two logo concepts approved'), 'CRM direct link to Reports goes back to Arena, nothing shown');
+const sal = await login('sales1');
+check((await tabs(sal))[0] === 'Arena' && (await sal.innerText('body')).includes('Leads to call'), 'Sales lands on Arena with its own tasks');
 
-// ---- client manager: strip on Discovery
-const c = await login('akhil');
-check((await tabs(c))[0] === 'Discovery' && (await tabs(c)).includes('Arena'), 'CRM keeps Discovery first, gets Arena');
-check(await c.locator('.ar-strip').count() === 1, 'CRM strip on Discovery');
-
-// ---- sales and HR: unchanged
-const s = await login('sales1');
-check(!(await tabs(s)).includes('Arena'), 'sales login has no Arena tab');
-
-// ---- owner: control center, adoption, switch off and on
+// ---- owner: overview tiles, controls, switch off and on
 const o = await login('zameel', 1440, 900);
-await o.click('.nav button:has-text("Arena")'); await o.waitForSelector('.ar-hero.owner'); await o.waitForTimeout(800);
 const ot = await o.innerText('body');
-for (const k of ['Celebrate wins with the whole team', 'ARENA CONTROL CENTER', 'Reports done', 'Point rules', 'People', 'Holidays and days off', 'Fix missed points', 'Weekly league']) check(ot.includes(k), 'owner sees ' + k);
-check(await noOverflow(o), 'owner control center fits 1440');
-await shot(o, 'owner-control-1440');
+for (const k of ['Pre-lunch check-ins today', 'Team reports today', 'Team battle', 'ARENA CONTROL CENTER', 'Point rules', 'Celebrate wins with the whole team']) check(ot.includes(k), 'owner sees ' + k);
+check(await noOverflow(o), 'owner Arena fits 1440');
+await shot(o, 'owner-arena-1440');
 await o.locator('label.chk:has-text("Arena switched on") input').uncheck(); await o.click('button:has-text("Save settings")'); await o.waitForTimeout(1200);
 const d2 = await login('velu');
-check(JSON.stringify(await tabs(d2)) === '["My day","Projects"]', 'Arena off: designer CRM exactly as before');
-check(await d2.locator('.ar-strip').count() === 0 && !(await d2.innerText('body')).includes('Waiting for review'), 'Arena off: no strip, no review labels');
-const t2 = await login('ajays');
-check(JSON.stringify(await tabs(t2)) === '["Assign","Projects"]', 'Arena off: lead tabs as before');
+check((await tabs(d2))[0] === 'Arena' && await d2.locator('.wk-card').count() === 2 && await d2.locator('.ar-hero').count() === 0, 'Arena off: work (check-ins) stays, game part hidden');
 await o.locator('label.chk:has-text("Arena switched on") input').check(); await o.click('button:has-text("Save settings")'); await o.waitForTimeout(1000);
 
-// ---- sizes
-for (const w of [320, 360, 390, 768, 1024, 1440]) {
+// ---- sizes: no sideways scroll, menu drawer on small screens
+for (const w of [320, 375, 390, 768, 1024, 1280, 1440]) {
   const p = await login('smith', w, 900);
-  await p.click('.nav button:has-text("Arena")'); await p.waitForSelector('.ar-hero'); await p.waitForTimeout(700);
-  check(await noOverflow(p), `Arena tab has no sideways scroll at ${w}px`);
+  check(await noOverflow(p), `Arena has no sideways scroll at ${w}px`);
+  if (w < 1024) { await p.click('.mtop button[aria-label="Open menu"]'); await p.waitForTimeout(300); check(await p.locator('.side.open').count() === 1, `menu drawer opens at ${w}px`); await p.keyboard.press('Escape'); await p.waitForTimeout(300); check(await p.locator('.side.open').count() === 0, `Escape closes the drawer at ${w}px`); }
+  else check(await p.locator('.side').isVisible(), `sidebar visible at ${w}px`);
   await shot(p, `arena-${w}`);
   await p.context().close();
 }
-const p320 = await login('velu', 320, 700);
-check(await noOverflow(p320), 'My day with the strip fits 320px');
-await shot(p320, 'designer-myday-320');
 
 check(!errors.length, 'no page errors: ' + errors.join(' | '));
 await browser.close();

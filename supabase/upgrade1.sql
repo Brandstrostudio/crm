@@ -119,7 +119,9 @@ create or replace function my_checkins(p_from date default null) returns jsonb
 language plpgsql stable security definer set search_path = public as $$
 begin
   if app_role() is null then raise exception 'Not allowed'; end if;
-  return jsonb_build_object('today', ist_today(), 'now', ist_now_time(),
+  return jsonb_build_object('today', ist_today(), 'now', ist_now_time(), 'role', app_role(),
+    'workday', extract(isodow from ist_today())::int = any(array(select unnest(work_days) from arena_settings where id = 1)),
+    'off', exists (select 1 from arena_days_off o where o.day = ist_today() and (o.person is null or o.person = auth.uid())),
     'settings', (select jsonb_build_object('am_due', am_due, 'pm_due', pm_due, 'lead_due', lead_due) from work_settings where id = 1),
     'items', (select coalesce(jsonb_agg(checkin_row(c) order by c.day desc, c.slot), '[]'::jsonb) from daily_checkins c
               where c.person = auth.uid() and c.day >= coalesce(p_from, ist_today() - 14)));
