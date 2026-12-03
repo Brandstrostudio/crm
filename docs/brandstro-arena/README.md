@@ -1,7 +1,7 @@
 # Brandstro Arena — technical notes (Phase 1)
 
 Arena turns real CRM work into points, a weekly league and personal progress. It lives inside the existing CRM: no second app, no extra data entry.
-Status: **built and tested locally; not on the live database or live site.** See "Going live" below.
+Status (3 Dec 2026): **arena.sql applied to the live Supabase database, Arena switched OFF**; backup taken first (RECOVERY folder, before_arena_*.json). App on the preview link https://arena-preview.brandstro.pages.dev only; the live site is unchanged. Next: owner checks the preview, sets the pilot start and switches on. See "Going live" below.
 
 ## Files
 
