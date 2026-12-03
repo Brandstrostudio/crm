@@ -7,7 +7,8 @@ import { Dashboard, TeamView, SalesView } from './views.jsx';
 import { AssignView, MyDay, isActive } from './team.jsx';
 import { QuotesView } from './quotes.jsx';
 import { DiscoveryView, DiscoveryList, DiscDoneSheet } from './discovery.jsx';
-import { ArenaStrip, ArenaView, XpBurst, useArenaFx, LevelUp, FxCards, arenaTabFor } from './arena.jsx';
+import { ArenaStrip, ArenaView, XpBurst, useArenaFx, MomentQueue, FxCards, arenaTabFor } from './arena.jsx';
+import { confettiRain } from './fx-engine.js';
 
 const PAGE = {
   home: ['Overview', 'How Brandstro is doing today.'],
@@ -119,7 +120,9 @@ export default function App() {
 
   const [cards, setCards] = useState([]);   // pop-up cards: team wins, rank up, while you were away
   const pushCard = useCallback(c => setCards(cs => [...cs.slice(-2), { ...c, id: Date.now() + Math.random() }]), []);
-  const fx = useArenaFx(arena, profile && !profile.none ? profile.id : null, pushCard);
+  const [moments, setMoments] = useState([]);   // one celebration at a time
+  const pushMoment = useCallback(m => setMoments(ms => ms.length > 4 ? ms : [...ms, { ...m, id: Date.now() + Math.random() }]), []);
+  const fx = useArenaFx(arena, profile && !profile.none ? profile.id : null, pushCard, pushMoment);
   // team wins: check every 30 seconds while the app is open (everyone in the CRM, if the owner has celebrations on)
   const celebrate = !!(arena && arena.enabled && arena.celebrations);
   useEffect(() => {
@@ -132,12 +135,16 @@ export default function App() {
         const r = await api.arenaFeed(last === null ? null : Number(last));
         if (stop || !r) return;
         if (r.max_id !== null && r.max_id !== undefined) localStorage.setItem(key, r.max_id);
-        (r.events || []).forEach(e => pushCard({ kind: 'team', icon: e.kind === 'rank' || e.kind === 'champion' ? 'crown' : e.kind === 'level' ? 'bolt' : 'star', title: e.text }));
+        (r.events || []).forEach(e => {
+          const big = e.kind === 'champion' || (e.kind === 'rank' && /#1/.test(e.text));
+          if (big) pushMoment({ big: true, kind: 'team-big', kicker: e.kind === 'champion' ? 'WEEK CHAMPION' : 'NEW #1', icon: 'trophy', title: e.text, sub: 'Give them a shout-out!', ms: 4500 });
+          else { pushCard({ kind: 'team', icon: e.kind === 'rank' ? 'crown' : e.kind === 'level' ? 'bolt' : 'star', title: e.text }); confettiRain(60, 1.2); }
+        });
       } catch (e) { /* offline: try again next time */ }
     };
     tick(); const t = setInterval(tick, 30000);
     return () => { stop = true; clearInterval(t); };
-  }, [celebrate, profile, pushCard]);
+  }, [celebrate, profile, pushCard, pushMoment]);
   const today = L.todayIST();
   const money = role === 'owner' || role === 'crm';
 
@@ -214,7 +221,7 @@ export default function App() {
       </Sheet>
       <Toast text={toast} />
       {fx.gain > 0 && <XpBurst key={arena && arena.xp_total} amount={fx.gain} onDone={fx.clearGain} />}
-      {fx.levelUp && <LevelUp from={fx.levelUp.from} to={fx.levelUp.to} onDone={fx.clearLevelUp} />}
+      <MomentQueue moments={moments} onDone={() => setMoments(ms => ms.slice(1))} />
       {cards.length > 0 && <FxCards cards={cards} onClose={id => setCards(cs => cs.filter(c => c.id !== id))} />}
     </>
   );

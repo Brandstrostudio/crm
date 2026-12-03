@@ -1,4 +1,4 @@
-// Local review page for the Arena animations. Not part of the app build (only index.html is built), no database calls.
+// Local review page for the Arena celebrations. Not part of the app build (only index.html is built), no database calls.
 // Open with the dev server: npm run dev -> /arena-preview.html
 import React, { useState, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -7,21 +7,20 @@ import './extra.css';
 import './skin.css';
 import './arena.css';
 import { Icon } from './ui.jsx';
-import { XpBurst, MissionList, LevelUp, FxCards, Podium, Bar } from './arena.jsx';
+import { XpBurst, MissionList, MomentQueue, FxCards, Podium, Bar } from './arena.jsx';
+import { confettiRain, bigFxOn, setBigFx } from './fx-engine.js';
 
 const MISSIONS = [
-  { key: 'a', title: 'Send Rifuto Elevators for review when it is ready', sub: 'Revisions', xp: 30, urgent: false },
-  { key: 'b', title: "Post today's work reports", sub: '1 of 2 done', xp: 20, urgent: true },
-  { key: 'c', title: 'Send Nila Jewels for review when it is ready', sub: 'Concepts', xp: 30, urgent: false }];
+  { key: 'a', title: 'Send Rifuto Elevators for review when it is ready', sub: 'Revisions', xp: 30 },
+  { key: 'daily', title: "Post today's work reports", sub: '1 of 2 done', xp: 20, urgent: true },
+  { key: 'c', title: 'Send Nila Jewels for review when it is ready', sub: 'Concepts', xp: 30 }];
 const BOARD = [{ displayName: 'Giyafrin', rank: 1, leaguePoints: 1000 }, { displayName: 'Ajay', rank: 2, leaguePoints: 960 }, { displayName: 'Velu', rank: 3, leaguePoints: 889 }];
-const TEAM = ["Velu's work was accepted in review", 'Akhil delivered final files to a client', 'Giyafrin is #1 this week', 'Smith reached Level 5 · Explorer', 'Ajay won the week of 30 Nov'];
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
-// defined outside Preview so the content is not rebuilt (and animations not replayed) on every click
-function Sec({ id, n, title, who, children, onPlay }) {
+function Sec({ id, n, tier, title, who, children, onPlay }) {
   return (
     <section className="pv-sec" id={'s-' + id}>
-      <div className="pv-head"><span className="pv-n">{n}</span><div><h3>{title}</h3><small>{who}</small></div><button className="btn upd small" onClick={onPlay}>Play</button></div>
+      <div className="pv-head"><span className={'pv-n ' + tier}>{n}</span><div><h3>{title} <span className={'pv-tier ' + tier}>{tier}</span></h3><small>{who}</small></div><button className="btn upd small" onClick={onPlay}>Play</button></div>
       {children}
     </section>);
 }
@@ -29,95 +28,85 @@ function Sec({ id, n, title, who, children, onPlay }) {
 function Preview() {
   const [burst, setBurst] = useState(0), [bk, setBk] = useState(0);
   const [ticking, setTicking] = useState([]), [missions, setMissions] = useState(MISSIONS);
-  const [lvl, setLvl] = useState(null);
-  const [rank, setRank] = useState(null), [rk, setRk] = useState(0);
-  const [cards, setCards] = useState([]);
-  const [pk, setPk] = useState(0);
-  const [bar, setBar] = useState(0.35);
-  const [skel, setSkel] = useState(false);
-  const [now, setNow] = useState('');
+  const [moments, setMoments] = useState([]), [cards, setCards] = useState([]);
+  const [rank, setRank] = useState(null), [rk, setRk] = useState(0), [pk, setPk] = useState(0), [bar, setBar] = useState(0.35);
+  const [now, setNow] = useState(''), [big, setBig] = useState(bigFxOn());
   const busy = useRef(false);
-  const push = c => setCards(cs => [...cs.slice(-2), { ...c, id: Date.now() + Math.random() }]);
+  const moment = m => setMoments(ms => [...ms, { ...m, id: Date.now() + Math.random() }]);
+  const card = c => setCards(cs => [...cs.slice(-2), { ...c, id: Date.now() + Math.random() }]);
 
   const play = {
-    xp: () => { setBurst(30); setBk(k => k + 1); },
-    tick: () => { const m = missions[0]; if (!m) { setMissions(MISSIONS); return; } setTicking([m]); setTimeout(() => { setTicking([]); setMissions(ms => ms.slice(1)); }, 1900); },
-    level: () => setLvl({ from: 4, to: 5 }),
-    rank: () => { setRank({ from: 5, to: 4 }); setRk(k => k + 1); push({ kind: 'rank', icon: 'up', title: 'You moved up: #5 → #4', text: 'Nice climb, keep going' }); setTimeout(() => setRank(null), 9000); },
-    away: () => push({ kind: 'away', icon: 'bolt', title: 'While you were away: +45 XP', text: 'Your work was accepted in review +25 · All due daily reports posted +20' }),
-    team: async () => { for (const t of TEAM.slice(0, 3)) { push({ kind: 'team', icon: /#1|won/.test(t) ? 'crown' : /Level/.test(t) ? 'bolt' : 'star', title: t }); await wait(900); } },
-    podium: () => setPk(k => k + 1),
-    bar: () => setBar(b => (b > 0.6 ? 0.35 : 0.85)),
-    skel: () => { setSkel(true); setTimeout(() => setSkel(false), 2200); }
+    xp: () => { setBurst(30); setBk(k => k + 1); setBar(b => Math.min(0.95, b + 0.12)); },
+    tick: () => { const m = missions[0] || MISSIONS[0]; if (!missions.length) setMissions(MISSIONS); setTicking([m]); setTimeout(() => { setTicking([]); setMissions(ms => ms.filter(x => x.key !== m.key)); }, 1900); },
+    day: () => moment({ kind: 'day', icon: 'flame', title: 'All reports done today!', sub: '10-day streak · keep it going' }),
+    review: () => moment({ kind: 'review', icon: 'check', title: 'Your work was accepted!', sub: '+25 XP · great job' }),
+    rank: () => { setRank({ from: 6, to: 5 }); setRk(k => k + 1); moment({ kind: 'rank', icon: 'up', title: 'You moved up: #6 → #5', sub: 'Nice climb, keep going' }); setTimeout(() => setRank(null), 8000); },
+    podium: () => { setPk(k => k + 1); },
+    top3: () => moment({ big: true, kind: 'top3', kicker: 'ON THE PODIUM', badge: '#3', title: 'You are #3 this week!', sub: 'Up from #5' }),
+    level: () => moment({ big: true, kind: 'level', kicker: 'LEVEL UP', badge: 5, title: 'You are now Explorer!', sub: 'Rookie → Explorer · Level 5' }),
+    rank1: () => moment({ big: true, kind: 'rank1', kicker: 'YOU ARE #1', icon: 'trophy', title: 'Top of the league!', sub: '#3 → #1 this week' }),
+    champion: () => moment({ big: true, kind: 'champion', kicker: 'WEEK CHAMPION', icon: 'trophy', title: 'You won last week!', sub: 'Week of 30 Nov · #1 in the Brandstro league' }),
+    team: async () => { for (const t of ["Velu's work was accepted in review", 'Akhil delivered final files to a client', 'Smith reached Level 5 · Explorer']) { card({ kind: 'team', icon: /Level/.test(t) ? 'bolt' : 'star', title: t }); confettiRain(60, 1.2); await wait(1100); } },
+    teamBig: () => moment({ big: true, kind: 'team-big', kicker: 'WEEK CHAMPION', icon: 'trophy', title: 'Giyafrin won the week of 30 Nov', sub: 'Give them a shout-out!', ms: 4500 })
   };
+  const order = [['xp', 3200], ['tick', 2400], ['day', 3600], ['review', 3600], ['rank', 3600], ['podium', 2800], ['team', 4200], ['top3', 6200], ['level', 6200], ['teamBig', 5400], ['rank1', 7000], ['champion', 7000]];
   const all = async () => {
     if (busy.current) return; busy.current = true;
-    const steps = [['xp', '+XP pop-up', 3000], ['tick', 'Mission tick', 2600], ['bar', 'Progress bar slide', 1500], ['podium', 'Podium rise', 2600], ['rank', 'Rank-up badge', 3500],
-      ['away', 'While you were away', 3500], ['team', 'Team celebrations', 4000], ['skel', 'Loading shimmer', 2600], ['level', 'Level up', 5200]];
-    for (const [k, label, ms] of steps) { setNow(label); document.getElementById('s-' + k)?.scrollIntoView({ behavior: 'smooth', block: 'center' }); await wait(500); await play[k](); await wait(ms); }
+    for (const [k, ms] of order) { setNow(k); document.getElementById('s-' + k)?.scrollIntoView({ behavior: 'smooth', block: 'center' }); await wait(600); await play[k](); await wait(ms); }
     setNow(''); busy.current = false;
   };
-
+  const S = (id, n, tier, title, who, children) => <Sec id={id} n={n} tier={tier} title={title} who={who} onPlay={() => play[id]()}>{children}</Sec>;
 
   return (
     <div className="dash ar pv">
       <section className="ar-hero">
-        <div className="ar-hero-l"><div className="ar-kicker">BRANDSTRO ARENA · ANIMATION REVIEW</div><h2>Every animation, one by one</h2><small>Local review page only. Sample names, no database, nothing is saved.</small></div>
-        <div className="pv-all"><button className="ar-open" onClick={all}>{now ? `Playing: ${now}` : '▶ Play all'}</button></div>
+        <div className="ar-hero-l"><div className="ar-kicker">BRANDSTRO ARENA · CELEBRATION REVIEW</div><h2>Small, medium and BIG wins</h2><small>Local review page only. Sample names, no database, nothing is saved.</small></div>
+        <div className="pv-all">
+          <button className="ar-open" onClick={all}>{now ? `Playing ${order.findIndex(o => o[0] === now) + 1} of ${order.length}…` : '▶ Play all (about 60 s)'}</button>
+          <label className="chk" style={{ color: '#d8d4fb' }}><input type="checkbox" checked={big} onChange={e => { setBig(e.target.checked); setBigFx(e.target.checked); }} /> Big celebrations on this device</label>
+        </div>
       </section>
 
-      <Sec onPlay={() => play.xp()} id="xp" n="1" title="+XP pop-up" who="When a save earns points · only that person">
-        <p className="fine">Shows at the bottom of the screen, counts up, disappears after about 3 seconds.</p>
-      </Sec>
+      <div className="ar-strip" style={{ margin: '14px 0 0' }}><div className="ar-strip-top">
+        <div className="ar-tag">ARENA</div>
+        <div className="ar-stat main"><b>889</b><span>league pts</span></div>
+        <div className="ar-stat"><b>#5{rank && <span key={rk} className="ar-rankup"><Icon n="up" size={12} />#{rank.from}→#{rank.to}</span>}</b><span>this week</span></div>
+        <div className="ar-stat lvl"><b>Lv 4</b><span>Rookie</span><Bar value={bar} /></div>
+        <div className="ar-stat"><b><Icon n="flame" size={16} /> 10</b><span>day streak</span></div>
+      </div></div>
 
-      <Sec onPlay={() => play.tick()} id="tick" n="2" title="Mission tick" who="When a mission is finished · only that person">
-        <div className="box"><MissionList missions={missions} ticking={ticking} setTab={() => {}} /></div>
-        <p className="fine">Green tick draws itself, the line is crossed out, then it slides away. Press Play again for the next one.</p>
-      </Sec>
+      {S('xp', '1', 'small', '+XP with sparks and flying coins', 'Every save that earns points · only that person',
+        <p className="fine">Sparks burst where "+30 XP" appears, gold coins fly into the level counter above, it bumps and the bar moves.</p>)}
+      {S('tick', '2', 'small', 'Mission tick', 'A mission is finished · only that person',
+        <div className="box"><MissionList missions={missions} ticking={ticking} setTab={() => {}} /></div>)}
+      {S('day', '3', 'medium', 'All reports done today', 'Last daily report of the day · only that person',
+        <p className="fine">Confetti cannons from both bottom corners + a big banner with the streak.</p>)}
+      {S('review', '4', 'medium', 'Your work was accepted', 'Lead / Creative Head accepts your work · that designer (shown on the next screen if they were away)', null)}
+      {S('rank', '5', 'medium', 'Rank went up', 'Moved up, but not into the top 3 · only that person', null)}
+      {S('podium', '6', 'small', 'Podium rise', 'Leaderboard opens · everyone',
+        <div className="ar-board"><Podium key={pk} rows={BOARD} isMe={r => r.displayName === 'Velu'} /></div>)}
+      {S('team', '7', 'team', "Someone else's win", 'Work accepted, files delivered, brief confirmed, new title · EVERYONE in the CRM',
+        <p className="fine">A card slides in and light confetti falls. Only the board name and the win, never points, clients or money.</p>)}
+      {S('top3', '8', 'BIG', 'Into the top 3', 'Your rank enters the podium · only that person',
+        <p className="fine">Whole screen: spotlight, turning rays, fireworks, confetti rain, a light shake, a shining badge. Tap to close, or it closes by itself.</p>)}
+      {S('level', '9', 'BIG', 'Level up', 'New level, also on the next login if it happened while away · only that person', null)}
+      {S('teamBig', '10', 'BIG', 'Team: new #1 / week champion', 'Someone becomes #1 or wins the week · EVERYONE in the CRM', null)}
+      {S('rank1', '11', 'BIG', 'You are #1', 'You reach #1 this week · only that person', null)}
+      {S('champion', '12', 'BIG', 'Week champion', 'Monday morning, for last week\'s winner · only that person', null)}
 
-      <Sec onPlay={() => play.bar()} id="bar" n="3" title="Progress bar slide" who="Level and score bars when XP changes · only that person">
-        <div className="box"><div className="ar-lvhead"><div className="ar-lvbadge">4</div><div><b>Rookie</b><small>Level progress</small><Bar value={bar} gold /></div></div></div>
-      </Sec>
-
-      <Sec onPlay={() => play.podium()} id="podium" n="4" title="Podium rise" who="When the leaderboard opens · everyone">
-        <div className="ar-board"><Podium key={pk} rows={BOARD} isMe={r => r.displayName === 'Velu'} /></div>
-      </Sec>
-
-      <Sec onPlay={() => play.rank()} id="rank" n="5" title="Rank-up badge" who="When your rank goes up · only that person">
-        <div className="ar-strip" style={{ margin: 0 }}><div className="ar-strip-top">
-          <div className="ar-tag">ARENA</div>
-          <div className="ar-stat main"><b>889</b><span>league pts</span></div>
-          <div className="ar-stat"><b>#4{rank && <span key={rk} className="ar-rankup"><Icon n="up" size={12} />#{rank.from}→#{rank.to}</span>}</b><span>this week</span></div>
-        </div></div>
-        <p className="fine">The badge pulses a few times and a card slides in at the top right (bottom on phones).</p>
-      </Sec>
-
-      <Sec onPlay={() => play.away()} id="away" n="6" title="While you were away" who="First visit after points came in while you were not using the app · only that person" />
-
-      <Sec onPlay={() => play.team()} id="team" n="7" title="Team celebrations" who="Someone's work accepted, files delivered, brief confirmed, new title, top 3 / #1, week winner · EVERYONE in the CRM">
-        <div className="box">{TEAM.map(t => <div className="fine" key={t} style={{ margin: '4px 0' }}>• {t}</div>)}</div>
-        <p className="fine">Only the board name and the win. Never points, clients or money. Each person can switch off their own; the owner can switch off all.</p>
-      </Sec>
-
-      <Sec onPlay={() => play.skel()} id="skel" n="8" title="Loading shimmer" who="While the leaderboard or controls load · everyone">
-        {skel ? <div className="ar-skel" /> : <div className="box fine">Press Play to see the loading shimmer.</div>}
-      </Sec>
-
-      <Sec onPlay={() => play.level()} id="level" n="9" title="Level up" who="New level, also on the next login if it happened while away · only that person">
-        <p className="fine">Gold badge spins in with soft rays. Tap anywhere or wait 4 seconds.</p>
-      </Sec>
-
-      <p className="fine">If a phone has "reduce motion" switched on, these play without movement. No sounds anywhere.</p>
+      <p className="fine">Each person can switch big celebrations off on their own device (Arena tab → My leaderboard settings). Phones set to "reduce motion" get calm versions. No sounds.</p>
       {burst > 0 && <XpBurst key={bk} amount={burst} onDone={() => setBurst(0)} />}
-      {lvl && <LevelUp from={lvl.from} to={lvl.to} onDone={() => setLvl(null)} />}
+      <MomentQueue moments={moments} onDone={() => setMoments(ms => ms.slice(1))} />
       {cards.length > 0 && <FxCards cards={cards} onClose={id => setCards(cs => cs.filter(c => c.id !== id))} />}
     </div>
   );
 }
 
 const css = document.createElement('style');
-css.textContent = `.pv{max-width:900px;margin:0 auto;padding-top:16px}.pv-all{display:flex;justify-content:flex-end}.pv-sec{margin-top:18px;scroll-margin:90px}
+css.textContent = `.pv{max-width:900px;margin:0 auto;padding-top:16px}.pv-all{display:flex;flex-direction:column;align-items:flex-end;gap:6px}.pv-sec{margin-top:18px;scroll-margin:90px}
 .pv-head{display:flex;align-items:center;gap:12px;margin:0 2px 10px}.pv-head h3{margin:0;font-size:16px}.pv-head small{color:var(--mut);font-size:12.5px}.pv-head>div{flex:1;min-width:0}
-.pv-head .btn{width:auto;height:40px;padding:0 18px}.pv-n{flex:none;width:30px;height:30px;border-radius:50%;background:var(--navy);color:var(--volt);font-weight:800;display:flex;align-items:center;justify-content:center;font-size:13px}`;
+.pv-head .btn{width:auto;height:40px;padding:0 18px}.pv-n{flex:none;width:30px;height:30px;border-radius:50%;background:var(--navy);color:var(--volt);font-weight:800;display:flex;align-items:center;justify-content:center;font-size:13px}
+.pv-tier{font-size:10.5px;font-weight:900;letter-spacing:1px;text-transform:uppercase;border-radius:999px;padding:2px 8px;vertical-align:middle;margin-left:6px;background:#ece9fb;color:var(--navy)}
+.pv-tier.medium{background:#e6e3fb;color:var(--violet2)}.pv-tier.BIG{background:linear-gradient(150deg,var(--gold2),var(--gold));color:var(--gold-ink)}.pv-tier.team{background:var(--volt);color:var(--navy)}`;
 document.head.appendChild(css);
 createRoot(document.getElementById('root')).render(<Preview />);

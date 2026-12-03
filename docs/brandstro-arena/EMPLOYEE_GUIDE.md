@@ -45,6 +45,8 @@ You are ranked once you have 3 working days with work in the week. Holidays, you
 - Come back after a break: "While you were away: +25 XP".
 - **When someone does something great** (work accepted, files delivered, a client brief confirmed, a new title, top 3 or #1 of the week), everyone gets a short "well done" pop-up, for example *"Velu's work was accepted in review"*. Your own wins are shown to the team the same way. Don't want that? **Arena tab → My leaderboard settings → untick "Celebrate my wins with the team".**
 
+**Big wins get a big celebration:** confetti when all your reports are done for the day or your work is accepted; fireworks and a full-screen trophy when you level up, reach the top 3, become #1, or win the week. Tap anywhere to close. Too much? **Arena tab → My leaderboard settings → untick "Big celebrations on this device".**
+
 ## What others can see
 
 - On the shared leaderboard: **only your board name, rank and points.**

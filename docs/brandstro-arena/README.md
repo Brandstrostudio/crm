@@ -100,6 +100,19 @@ Owner: `arena_admin()`, `arena_settings_set(p jsonb)`, `arena_rule_set(p_key, p_
 
 Team celebrations: `arena_feed` table, written only by triggers/functions with safe text (board name + achievement; never points, client names or money). The app polls `arena_feed(p_after)`; a person never gets their own win as a team card; the first visit shows nothing old; only the last 24 hours. Rank/champion events are checked at most once a minute (`arena_feed_ranks`). Owner switch: Control Center → "Celebrate wins with the whole team" (`arena_settings.celebrations`). Each person can switch their own wins off: Arena → "Celebrate my wins with the team" (`arena_players.celebrate`); people hidden from the board are never announced. All motion is off for people who prefer reduced motion; no sound.
 
+### Big celebrations (owner's decision, 3 Dec 2026)
+
+The master prompt asked for restrained effects; the owner then asked for full-screen celebrations so wins feel exciting. Built in `app/src/fx-engine.js` (one canvas, no library, removed when idle) and `BigMoment` / `Banner` / `MomentQueue` in `arena.jsx`.
+
+| Size | When | Effect |
+|---|---|---|
+| Small | any save with points | sparks around "+XP", gold coins fly into the level counter (it bumps) |
+| Medium | all reports done today; your work accepted; rank up (not top 3) | confetti cannons from both corners, glow, big banner (2.9 s, tap to close) |
+| Big | level up; into top 3; #1; last week's champion (Monday) | full screen: spotlight, turning rays, fireworks, confetti rain, light shake, shining badge, shimmering title (5–6 s, tap to close) |
+| Team | others' wins | card + light confetti; new #1 / week champion = big full-screen moment for everyone (4.5 s) |
+
+One celebration at a time (queue). Each person can switch big effects off on their device (Arena → My leaderboard settings, stored in the browser). Reduced-motion devices get no moving parts. No sound. Review page with every effect: `npm run dev` → `/arena-preview.html` (not part of the build).
+
 ## App behaviour
 
 - Arena **off** (default): staff see exactly today's CRM. The owner sees an Arena tab with the Control Center only.

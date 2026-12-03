@@ -5,6 +5,7 @@ import React, { useEffect, useState, useCallback, useRef } from 'react';
 import * as api from './api.js';
 import * as L from './logic.js';
 import { Icon, Field } from './ui.jsx';
+import { confettiCannons, confettiRain, sparkBurst, fireworks, coinsTo, screenGlow, shake, bigFxOn, setBigFx } from './fx-engine.js';
 
 const pct = a => (a === null || a === undefined ? null : Math.round(Number(a) * 100));
 const initialsOf = s => (String(s || '?').trim().split(/\s+/).slice(0, 2).map(w => Array.from(w)[0] || '').join('') || '?').toUpperCase();
@@ -34,9 +35,15 @@ function gapLine(week) {
 
 // "+20 XP" after a save. Counts up unless the person prefers less motion. No sound.
 export function XpBurst({ amount, onDone }) {
-  const [shown, setShown] = useState(reducedMotion() ? amount : 0);
+  const [shown, setShown] = useState(reducedMotion() ? amount : 0), ref = useRef(null);
   useEffect(() => {
     let raf, t0;
+    const r = ref.current && ref.current.getBoundingClientRect();
+    if (r) {
+      sparkBurst(r.left + r.width / 2, r.top + r.height / 2, 30);
+      const target = document.querySelector('.ar-strip .ar-stat.lvl b, .ar-hero-stats > div:nth-child(2) b, .ar-stat.main b');
+      if (target) coinsTo(r.left + r.width / 2, r.top + r.height / 2, target, Math.min(10, 4 + Math.round(amount / 10)));
+    }
     if (!reducedMotion()) {
       const step = t => { t0 = t0 || t; const k = Math.min(1, (t - t0) / 650); setShown(Math.round(amount * k)); if (k < 1) raf = requestAnimationFrame(step); };
       raf = requestAnimationFrame(step);
@@ -44,7 +51,7 @@ export function XpBurst({ amount, onDone }) {
     const t = setTimeout(onDone, 2600);
     return () => { cancelAnimationFrame(raf); clearTimeout(t); };
   }, [amount]);   // eslint-disable-line
-  return <div className="ar-burst" role="status" aria-live="polite"><Icon n="bolt" /> +{shown} XP</div>;
+  return <div ref={ref} className="ar-burst" role="status" aria-live="polite"><Icon n="bolt" /> +{shown} XP</div>;
 }
 
 // ------------------------------------------------------------------ compact status on each person's normal first screen
@@ -226,6 +233,7 @@ function MySettings({ arena, act }) {
       <Field label="Name on the board (optional)"><input type="text" maxLength={24} value={alias} onChange={e => setAlias(e.target.value)} placeholder={arena.name ? arena.name.split(' ')[0] : ''} /></Field>
       <button className="btn save" disabled={!changed} onClick={() => act(() => api.arenaSetMe(pub, alias, cel), 'Saved')}>Save</button>
       <div className="fine">Others only ever see your board name, rank and points{arena.celebrations ? ', plus a short "well done" pop-up when you reach a new title, move into the top 3, or your work is accepted' : ''}. Your XP, streak and score details stay private.</div>
+      <BigFxSwitch />
       <h3 style={{ marginTop: 22 }}>Something looks wrong?</h3>
       <Field label="Ask the owner to check your points"><textarea rows={2} value={msg} onChange={e => setMsg(e.target.value)} placeholder="e.g. My Tuesday report is not counted" /></Field>
       <button className="btn upd" disabled={!msg.trim()} onClick={async () => { if (await act(() => api.arenaAppeal(arena.week_start, msg), 'Sent to the owner')) setMsg(''); }}>Send privately</button>
@@ -431,9 +439,11 @@ function RecentXp({ list, run }) {
 // ------------------------------------------------------------------ effects: +XP, level up, rank up, missions ticking, "while you were away"
 // Works out what changed between two loads of my Arena status. Remembers (per person, on this device) the last XP seen,
 // level and rank, so a visit after time away can say what happened.
-export function useArenaFx(arena, uid, pushCard) {
+export function useArenaFx(arena, uid, pushCard, pushMoment) {
   const prev = useRef(null);
-  const [gain, setGain] = useState(0), [levelUp, setLevelUp] = useState(null), [rankUp, setRankUp] = useState(null), [ticking, setTicking] = useState([]);
+  const [gain, setGain] = useState(0), [rankUp, setRankUp] = useState(null), [ticking, setTicking] = useState([]);
+  const levelMoment = (from, to) => { const t0 = L.titleForLevel(from), t1 = L.titleForLevel(to); pushMoment({ big: true, kind: 'level', kicker: 'LEVEL UP', badge: to, title: t0 !== t1 ? `You are now ${t1}!` : `Level ${to}!`, sub: t0 !== t1 ? `${t0} → ${t1} · Level ${to}` : `Level ${from} → Level ${to} · ${t1}` }); };
+  const reviewMoment = () => pushMoment({ kind: 'review', icon: 'check', title: 'Your work was accepted!', sub: '+25 XP · great job' });
   useEffect(() => {
     if (!arena || !arena.enabled || !uid) { prev.current = null; return; }
     const p = prev.current; prev.current = arena;
@@ -443,45 +453,90 @@ export function useArenaFx(arena, uid, pushCard) {
     const lv = L.levelOf(arena.xp_total).level;
     if (p) {
       const g = Number(arena.xp_total) - Number(p.xp_total); if (g > 0) setGain(g);
-      const plv = L.levelOf(p.xp_total).level; if (lv > plv) setLevelUp({ from: plv, to: lv });
+      const plv = L.levelOf(p.xp_total).level; if (lv > plv) levelMoment(plv, lv);
+      const pAt = Math.max(0, ...(p.recent || []).map(x => Date.parse(x.at)));
+      if ((arena.recent || []).some(x => x.rule === 'review_accepted' && x.xp > 0 && Date.parse(x.at) > pAt)) reviewMoment();
       const now = new Map((arena.missions || []).map(m => [m.key, m]));
       const done = (p.missions || []).filter(m => !m.done && (!now.has(m.key) || now.get(m.key).done));
       if (done.length) { setTicking(done.slice(0, 3)); setTimeout(() => setTicking([]), 1900); }
+      if (done.some(m => m.key === 'daily')) pushMoment({ kind: 'day', icon: 'flame', title: 'All reports done today!', sub: arena.streak > 1 ? `${arena.streak}-day streak · keep it going` : 'Great start' });
     } else {
       const seen = get('seen'), seenLv = Number(get('level')) || 0;
       if (seen) {
         const items = (arena.recent || []).filter(x => x.xp > 0 && Date.parse(x.at) > Date.parse(seen));
+        if (items.some(x => x.rule === 'review_accepted')) reviewMoment();
         if (items.length) pushCard({ kind: 'away', icon: 'bolt', title: `While you were away: +${items.reduce((s, x) => s + x.xp, 0)} XP`, text: items.slice(0, 3).map(x => `${x.label} +${x.xp}`).join(' · ') });
       }
-      if (seenLv && lv > seenLv) setLevelUp({ from: seenLv, to: lv });
+      if (seenLv && lv > seenLv) levelMoment(seenLv, lv);
+      const champKey = 'champ_' + L.addDaysYmd(arena.week_start, -7);
+      if (arena.last_week_rank === 1 && !get(champKey)) { set(champKey, 1); pushMoment({ big: true, kind: 'champion', kicker: 'WEEK CHAMPION', icon: 'trophy', title: 'You won last week!', sub: `Week of ${L.fmtDay(L.addDaysYmd(arena.week_start, -7)).slice(4)} · #1 in the Brandstro league` }); }
     }
     const w = arena.week, rank = w && !w.provisional && w.public ? w.rank : null, was = Number(get('rank_' + arena.week_start)) || null;
     if (rank && was && rank < was) {
       setRankUp({ from: was, to: rank }); setTimeout(() => setRankUp(null), 9000);
-      pushCard({ kind: 'rank', icon: 'up', title: `You moved up: #${was} → #${rank}`, text: rank === 1 ? 'You are #1 this week!' : rank <= 3 ? 'You are on the podium this week' : 'Nice climb, keep going' });
+      if (rank === 1) pushMoment({ big: true, kind: 'rank1', kicker: 'YOU ARE #1', icon: 'trophy', title: 'Top of the league!', sub: `#${was} → #1 this week` });
+      else if (rank <= 3) pushMoment({ big: true, kind: 'top3', kicker: 'ON THE PODIUM', badge: `#${rank}`, title: `You are #${rank} this week!`, sub: `Up from #${was}` });
+      else pushMoment({ kind: 'rank', icon: 'up', title: `You moved up: #${was} → #${rank}`, sub: 'Nice climb, keep going' });
     }
     if (rank) set('rank_' + arena.week_start, rank);
     const newest = (arena.recent || [])[0]; set('seen', newest ? newest.at : new Date().toISOString());
     set('level', lv);
   }, [arena, uid]);   // eslint-disable-line
-  return { gain, clearGain: () => setGain(0), levelUp, clearLevelUp: () => setLevelUp(null), rankUp, ticking };
+  return { gain, clearGain: () => setGain(0), rankUp, ticking };
 }
 
-// Big but short: a new level. Tap or wait 4 seconds.
-export function LevelUp({ from, to, onDone }) {
-  const a = L.titleForLevel(from), b = L.titleForLevel(to);
-  useEffect(() => { const t = setTimeout(onDone, 4300); return () => clearTimeout(t); }, []);   // eslint-disable-line
+// ------------------------------------------------------------------ celebrations
+// "Big celebrations" on this device (stored in the browser). Reduced-motion phones never get the moving parts.
+function BigFxSwitch() {
+  const [on, setOn] = useState(bigFxOn());
+  return <label className="chk"><input type="checkbox" checked={on} onChange={e => { setOn(e.target.checked); setBigFx(e.target.checked); }} /> Big celebrations on this device (confetti, fireworks)</label>;
+}
+
+// The whole screen celebrates: spotlight, turning rays, fireworks, confetti rain, a light shake, a shining badge.
+// m = { kind: 'level' | 'top3' | 'rank1' | 'champion' | 'team-big', kicker, badge, icon, title, sub }
+export function BigMoment({ m, onDone }) {
+  useEffect(() => {
+    const huge = m.kind === 'champion' || m.kind === 'rank1';
+    screenGlow(m.kind === 'level' ? 'rgba(233,207,122,.45)' : 'rgba(217,242,0,.4)');
+    fireworks(huge ? 8 : 5, huge ? 2.6 : 2);
+    const t1 = setTimeout(() => confettiRain(huge ? 220 : 150, 1.8), 450), t2 = setTimeout(() => shake(), 650);
+    const t3 = setTimeout(onDone, m.ms || (huge ? 6000 : 5200));
+    return () => { clearTimeout(t1); clearTimeout(t2); clearTimeout(t3); };
+  }, []);   // eslint-disable-line
   return (
-    <div className="ar-lvup" role="status" aria-live="polite" onClick={onDone}>
-      <div className="ar-lvup-card">
-        <div className="ar-lvup-rays" aria-hidden="true" />
-        <div className="ar-lvup-badge">{to}</div>
-        <b>Level up!</b>
-        <span>{a !== b ? `${a} → ${b}` : `Level ${from} → Level ${to} · ${b}`}</span>
-        <small>Tap anywhere to close</small>
+    <div className={'ar-moment ' + m.kind} role="status" aria-live="assertive" onClick={onDone}>
+      <div className="ar-moment-rays" aria-hidden="true" />
+      <div className="ar-moment-body">
+        <div className="ar-moment-kicker">{m.kicker}</div>
+        <div className="ar-moment-badge">{m.icon ? <Icon n={m.icon} size={64} /> : m.badge}<i className="ar-shine" aria-hidden="true" /></div>
+        <h2 className="ar-moment-title">{m.title}</h2>
+        {m.sub && <p>{m.sub}</p>}
+        <small>Tap anywhere to continue</small>
       </div>
     </div>
   );
+}
+
+// Middle-size: confetti from both corners and a big banner for 2.8 seconds. Does not stop work (tap to close).
+// m = { kind: 'day' | 'review' | 'rank' | 'team', icon, title, sub }
+export function Banner({ m, onDone }) {
+  useEffect(() => {
+    if (m.kind === 'team') confettiRain(70, 1.2); else { confettiCannons(m.kind === 'day' ? 170 : 130); screenGlow('rgba(91,75,224,.28)'); }
+    const t = setTimeout(onDone, m.ms || 2900); return () => clearTimeout(t);
+  }, []);   // eslint-disable-line
+  return (
+    <button className={'ar-banner ' + m.kind} onClick={onDone} aria-live="polite">
+      <span className="ar-banner-ic" aria-hidden="true"><Icon n={m.icon || 'star'} size={26} /></span>
+      <span><b>{m.title}</b>{m.sub && <small>{m.sub}</small>}</span>
+    </button>
+  );
+}
+
+// Shows one celebration at a time from the queue.
+export function MomentQueue({ moments, onDone }) {
+  const m = moments[0];
+  if (!m) return null;
+  return m.big ? <BigMoment key={m.id} m={m} onDone={onDone} /> : <Banner key={m.id} m={m} onDone={onDone} />;
 }
 
 // Small cards that slide in at the top: team wins, my rank going up, what happened while I was away.

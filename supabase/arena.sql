@@ -641,7 +641,8 @@ begin
     'xp_total', (select coalesce(sum(xp), 0) from arena_xp where person = me),
     'xp_week', (select coalesce(sum(xp), 0) from arena_xp where person = me and arena_day_of(at) >= wk),
     'xp_today', (select coalesce(sum(xp), 0) from arena_xp where person = me and arena_day_of(at) = t),
-    'recent', (select coalesce(jsonb_agg(jsonb_build_object('at', a.at, 'xp', a.xp, 'label', coalesce(r.label, a.rule_key), 'kind', a.kind, 'note', a.note, 'project', p.code) order by a.at desc), '[]'::jsonb)
+    'last_week_rank', (select sn.rank from arena_week_snap sn where sn.week = wk - 7 and sn.person = me),
+    'recent', (select coalesce(jsonb_agg(jsonb_build_object('at', a.at, 'xp', a.xp, 'rule', a.rule_key, 'label', coalesce(r.label, a.rule_key), 'kind', a.kind, 'note', a.note, 'project', p.code) order by a.at desc), '[]'::jsonb)
                from (select * from arena_xp where person = me order by at desc limit 25) a
                left join lateral (select label from arena_rules where key = a.rule_key and version = a.rule_version) r on true
                left join projects p on p.id = a.project_id),

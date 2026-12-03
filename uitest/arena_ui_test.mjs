@@ -45,6 +45,7 @@ await card.locator('button.save').click();
 await d.waitForSelector('.ar-burst', { timeout: 6000 }).catch(() => {});
 check(await d.locator('.ar-burst').count() === 1, 'XP burst shows after a real save');
 check(await d.locator('.ar-mission.ticking').count() >= 1, 'the finished mission ticks off with an animation');
+check(await d.locator('.ar-fxcanvas').count() === 1 || await d.locator('.ar-coin').count() > 0, 'sparks / coins fly after a save');
 await shot(d, 'designer-xp-burst');
 const me = JSON.parse((await rpc(d, 'arena_me')).body);
 check(me.xp_total > xp0, `XP went up after the save (${xp0} -> ${me.xp_total})`);
@@ -82,6 +83,7 @@ check((await sm.locator('.ar-card').allInnerTexts()).some(x => x.includes("Velu'
 await shot(sm, 'team-popup');
 await d.reload(); await d.waitForSelector('.ar-card', { timeout: 15000 }).catch(() => {});
 check((await d.locator('.ar-card').allInnerTexts()).some(x => x.startsWith('While you were away: +25 XP')), 'Velu sees "While you were away: +25 XP"');
+check((await d.locator('.ar-banner').allInnerTexts()).some(x => x.includes('Your work was accepted!')), 'Velu gets the "Your work was accepted!" celebration');
 check(!(await d.locator('.ar-card').allInnerTexts()).some(x => x.includes("Velu's work")), 'Velu does not get his own win as a team pop-up');
 const sal = await login('sales1');
 check(true, 'sales login opened');
