@@ -3,7 +3,7 @@ import { freshDb, asUser, uid } from './arena_db.mjs';
 
 let passed = 0; const fails = [];
 const check = (c, m) => { if (c) passed++; else { fails.push(m); console.log('FAIL:', m); } };
-const lit = v => v === null || v === undefined ? 'null' : typeof v === 'number' || typeof v === 'boolean' ? String(v) : typeof v === 'object' ? `'${JSON.stringify(v).replace(/'/g, "''")}'::jsonb` : `'${String(v).replace(/'/g, "''")}'`;
+const lit = v => v === null || v === undefined ? 'null' : typeof v === 'number' || typeof v === 'boolean' ? String(v) : Array.isArray(v) && v.length && v.every(x => typeof x === 'string') ? `'{${v.map(x => '"' + x.replace(/[^A-Za-z0-9_. -]/g, '') + '"').join(',')}}'` : typeof v === 'object' ? `'${JSON.stringify(v).replace(/'/g, "''")}'::jsonb` : `'${String(v).replace(/'/g, "''")}'`;
 const call = (db, who, fn, args = {}) => asUser(db, uid(who), tx => tx.query(`select ${fn}(${Object.entries(args).map(([k, v]) => `${k} => ${lit(v)}`).join(', ')}) as r`)).then(r => r.rows[0].r);
 const fails_ = async (p, re) => { try { await p; return false; } catch (e) { return re ? re.test(e.message) : true; } };
 const one = async (db, q, p = []) => (await db.query(q, p)).rows[0];
@@ -350,6 +350,105 @@ const both = async (db, n, days) => { for (const d of days) { await checkin(db, 
   check(await fails_(call(db, 1, 'arena_settings_set', { p: { enabled: true, pilot_start: '' } }), /pilot start/), 'cannot switch on without a pilot start');
   check((await one(db, `select count(*)::int n from arena_audit where action = 'settings'`)).n >= 1, 'settings changes are audited');
   console.log('part B done');
+}
+
+// =====================================================================================================
+// PART C: upgrade 3 — notifications, deadlines, urgent, delete approval, R&D routing, training, questions, HR accounts
+// =====================================================================================================
+{
+  const db = await freshDb();
+  await seedPeople(db);
+  const T = istDay();
+  await db.query(`update arena_settings set enabled = true, pilot_start = now() - interval '2 days', work_days = '{1,2,3,4,5,6,7}' where id = 1`);
+  await db.query(`insert into staff_track(person, track) values ($1, 'rnd'), ($2, 'intern')`, [uid(12), uid(8)]);
+  const notes = async n => (await one(db, `select coalesce(jsonb_agg(title order by id), '[]'::jsonb) t from notifications where person = $1`, [uid(n)])).t;
+  const pA = await project(db, { designer: null, start: addDays(T, -1) });
+  await call(db, 4, 'assign_designer', { pid: pA, p_designer: uid(7) });
+  check((await notes(7)).some(x => x.startsWith('New project for you')), 'designer is told about a new project');
+  const mine = await call(db, 7, 'my_notifications', {});
+  check(mine.unread >= 1 && mine.items.every(x => JSON.stringify(Object.keys(x).sort()) === '["body","created_at","id","kind","project_id","read","severity","tab","title"]'), 'own inbox, safe fields');
+  check((await asUser(db, uid(7), tx => tx.query('select * from notifications'))).rows.every(r => r.person === uid(7)), 'nobody reads other people\'s notifications');
+  await call(db, 7, 'notifications_read', {});
+  check((await call(db, 7, 'my_notifications', {})).unread === 0, 'mark all read');
+  check(await fails_(asUser(db, uid(7), tx => tx.query("select notify_scan()"))), 'the scan is not callable by staff');
+
+  // scheduled checks: stage due yesterday / two days ago, check-in not posted
+  const pLate = await project(db, { designer: 9, stage: 'concepts', start: addDays(T, -7) });     // logo concepts due day 7 -> yesterday
+  const pLate2 = await project(db, { designer: 9, stage: 'concepts', start: addDays(T, -8) });    // due 2 days ago -> escalation
+  await db.query(`update work_settings set am_due = '00:00:01'`);
+  await db.query("select notify_scan()");
+  check((await notes(9)).some(x => x.startsWith('Late: ')), 'designer gets a late alert');
+  check((await notes(2)).some(x => x.startsWith('Late: ')), 'Client Manager gets the late alert too');
+  check((await notes(4)).some(x => x.startsWith('Still late (+1 day)')) && (await notes(1)).some(x => x.startsWith('Still late (+1 day)')), '+1 day: Creative Head and Founder are alerted');
+  check((await notes(9)).some(x => x === 'Pre-lunch check-in not posted'), 'missing check-in alert');
+  const n0 = (await one(db, 'select count(*)::int n from notifications')).n; await db.query("select notify_scan()");
+  check((await one(db, 'select count(*)::int n from notifications')).n === n0, 'running the scan again repeats nothing');
+
+  // client deadline and urgent
+  check(await fails_(call(db, 7, 'set_client_deadline', { pid: pA, p_date: addDays(T, 10) })), 'designer cannot change the client deadline');
+  await call(db, 2, 'set_client_deadline', { pid: pA, p_date: addDays(T, 10) });
+  check(await fails_(call(db, 2, 'set_client_deadline', { pid: pA, p_date: addDays(T, 12) }), /why/), 'changing a set deadline needs a reason');
+  await call(db, 2, 'set_client_deadline', { pid: pA, p_date: addDays(T, 12), p_reason: 'Client added a variant' });
+  check((await one(db, 'select count(*)::int n from project_deadlines where project_id = $1', [pA])).n === 2 && (await notes(7)).some(x => x.startsWith('Client deadline changed')), 'deadline history kept; designer told');
+  check(await fails_(call(db, 2, 'set_urgent', { pid: pA, p_on: true, p_note: '' }), /urgent/), 'urgent needs a note');
+  await call(db, 2, 'set_urgent', { pid: pA, p_on: true, p_note: 'Client launch moved to Monday' });
+  check((await notes(7)).some(x => x.startsWith('URGENT')) && (await notes(4)).some(x => x.startsWith('URGENT')) && (await notes(1)).some(x => x.startsWith('URGENT')), 'urgent reaches designer, Creative Head and Founder');
+
+  // delete request -> founder approval -> archived (kept)
+  check(await fails_(call(db, 7, 'request_delete', { pid: pA, p_reason: 'mistake entry' }), /Client Manager/), 'only the Client Manager can ask to delete');
+  const rid = await call(db, 2, 'request_delete', { pid: pA, p_reason: 'Created twice by mistake' });
+  check(await fails_(call(db, 2, 'request_delete', { pid: pA, p_reason: 'again please' }), /already/), 'no duplicate requests');
+  check((await notes(1)).some(x => x.startsWith('Delete request')), 'Founder is told');
+  check(await fails_(call(db, 2, 'decide_delete', { p_id: rid, p_approve: true }), /Founder/), 'Client Manager cannot approve');
+  await call(db, 1, 'decide_delete', { p_id: rid, p_approve: true, p_note: 'OK' });
+  check((await asUser(db, uid(7), tx => tx.query('select id from projects where id = $1', [pA]))).rows.length === 0, 'archived project disappears for the team');
+  check((await asUser(db, uid(1), tx => tx.query('select archived_at from projects where id = $1', [pA]))).rows[0].archived_at !== null, 'the Founder still sees it (archived, not erased)');
+  check((await one(db, 'select count(*)::int n from project_log where project_id = $1', [pA])).n > 0, 'history kept');
+  await call(db, 1, 'restore_project', { pid: pA });
+  check((await asUser(db, uid(7), tx => tx.query('select id from projects where id = $1', [pA]))).rows.length === 1, 'Founder can restore');
+
+  // R&D routing: only the Client Manager assigns R&D tasks to R&D people
+  const pN = await project(db, { service: 'Naming', designer: null, lead: null, start: T });
+  check(await fails_(call(db, 5, 'rnd_assign', { pid: pN, p_kind: 'naming', p_title: '10 name options', p_assignee: uid(12) }), /Client Manager/), 'a Team Lead cannot assign R&D work');
+  check(await fails_(call(db, 1, 'rnd_assign', { pid: pN, p_kind: 'naming', p_title: '10 name options', p_assignee: uid(12) }), /Client Manager/), 'not even the Owner (no bypass)');
+  check(await fails_(call(db, 2, 'rnd_assign', { pid: pN, p_kind: 'naming', p_title: '10 name options', p_assignee: uid(7) }), /R&D team/), 'R&D work goes to R&D people only');
+  const wi = await call(db, 2, 'rnd_assign', { pid: pN, p_kind: 'research', p_title: 'Competitor research', p_assignee: uid(12), p_due: addDays(T, 2) });
+  check((await asUser(db, uid(12), tx => tx.query('select id from projects where id = $1', [pN]))).rows.length === 1, 'the R&D person can open the project');
+  await call(db, 12, 'work_item_update', { p_id: wi, p_status: 'review', p_note: 'Done', p_output: 'drive link' });
+  check(await fails_(call(db, 7, 'work_item_update', { p_id: wi, p_status: 'doing' }), /not yours/), 'others cannot move the task');
+  await call(db, 4, 'work_item_review', { p_id: wi, p_accept: true });
+  check((await one(db, `select coalesce(sum(xp),0)::int s from arena_xp where person = $1 and rule_key = 'rnd_research'`, [uid(12)])).s === 20, 'accepted research +20 XP');
+  check((await notes(2)).some(x => x.startsWith('R&D accepted')), 'Client Manager told to hand over');
+  const pL = await project(db, { designer: null, start: T });
+  check(await fails_(call(db, 5, 'assign_designer', { pid: pL, p_designer: uid(12) }), /R&D/), 'Team Lead cannot make R&D staff the main designer');
+  check(await fails_(call(db, 5, 'assign_designer', { pid: pL, p_designer: uid(8) }), /other team/), 'an intern of the other team cannot be assigned');
+
+  // weekly training
+  await call(db, 4, 'log_training', { p_day: T, p_title: 'Logo grids', p_attendees: [uid(7), uid(9)] });
+  await call(db, 4, 'log_training', { p_day: T, p_title: 'Colour theory' });
+  check((await one(db, `select coalesce(sum(xp),0)::int s from arena_xp where person = $1 and rule_key = 'training_conducted'`, [uid(4)])).s === 50, 'training +50 once per week for the Creative Head');
+  check((await one(db, `select coalesce(sum(xp),0)::int s from arena_xp where person = $1 and rule_key = 'training_attended'`, [uid(7)])).s === 10, 'attendee +10');
+  check(await fails_(call(db, 7, 'log_training', { p_day: T, p_title: 'x' })), 'designers do not log trainings');
+
+  // editable discovery questions: versions pinned on new calls
+  const secs = [{ key: 'business', title: 'Business', brief: 'Business', qs: [{ id: 'b1', t: 'What does your business do?', k: 'must' }, { id: 'n1', t: 'New question: launch date?', k: 'if' }] }];
+  check(await fails_(call(db, 7, 'discovery_template_publish', { p_sections: secs })), 'designers cannot edit the questions');
+  check(await fails_(call(db, 2, 'discovery_template_publish', { p_sections: [{ key: 'x', title: 'X', qs: [{ id: 'a', t: 'one?', k: 'must' }, { id: 'a', t: 'two?', k: 'must' }] }] }), /same id/), 'duplicate question ids refused');
+  const v = await call(db, 2, 'discovery_template_publish', { p_sections: secs, p_note: 'added launch date' });
+  const pD = await project(db, { designer: null, start: T, meeting: null });
+  await call(db, 2, 'save_discovery', { pid: pD, p_meet: '', p_answers: {}, p_reactions: [], p_decision: '' });
+  check((await one(db, 'select template_version v from discovery where project_id = $1', [pD])).v === v, 'a new discovery call uses the published version');
+
+  // HR accounts and reminders; founder stats with a date range
+  const acc = await call(db, 13, 'hr_accounts', {});
+  check(typeof acc.client_income === 'number' && Array.isArray(acc.receivables), 'HR sees the accounts (client income, receivables)');
+  check(await fails_(call(db, 2, 'hr_accounts', {})) && await fails_(call(db, 4, 'hr_accounts', {})), 'others cannot open the accounts');
+  await call(db, 13, 'hr_remind', { p_title: 'Pay the electricity bill', p_due: addDays(T, 2) });
+  check((await notes(1)).some(x => x === 'Pay the electricity bill'), 'HR reminder reaches the Founder');
+  const st = await call(db, 1, 'owner_stats', { p_from: addDays(T, -30), p_to: T });
+  check(st.days === 31 && 'expenses' in st.money && 'collected_all_time' in st.money && 'trainings' in st.reporting, 'founder statistics for any date range');
+  check(await fails_(call(db, 1, 'owner_stats', { p_from: T, p_to: addDays(T, -1) }), /before/), 'end before start refused');
+  console.log('part C done');
 }
 
 console.log(`${passed} checks passed, ${fails.length} failed`);

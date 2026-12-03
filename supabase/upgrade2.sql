@@ -80,7 +80,7 @@ begin
   m1 := (m0 + interval '1 month')::date; t0 := m0::timestamp at time zone 'Asia/Kolkata'; t1 := m1::timestamp at time zone 'Asia/Kolkata';
   return (with scope as (
       select p.* from projects p
-      where app_is('owner','crm','head') or (app_is('lead') and (p.lead_id = me or p.designer_id = me)) or (app_is('designer') and p.designer_id = me)),
+      where coalesce((to_jsonb(p)->>'archived_at') is null, true) and (app_is('owner','crm','head') or (app_is('lead') and (p.lead_id = me or p.designer_id = me)) or (app_is('designer') and p.designer_id = me))),
     fin as (
       select s.id, coalesce(m.total, 0) total, coalesce((select sum(amount) from payments y where y.project_id = s.id), 0) paid
       from scope s left join project_money m on m.project_id = s.id),
