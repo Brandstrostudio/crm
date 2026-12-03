@@ -1,0 +1,238 @@
+// Brandstro Arena: database tests (scoring, XP, fairness, privacy, safety). Run: node uitest/arena_sql_test.mjs
+import { freshDb, asUser, uid } from './arena_db.mjs';
+
+let passed = 0; const fails = [];
+const check = (c, m) => { if (c) passed++; else { fails.push(m); console.log('FAIL:', m); } };
+const lit = v => v === null || v === undefined ? 'null' : typeof v === 'number' || typeof v === 'boolean' ? String(v) : typeof v === 'object' ? `'${JSON.stringify(v).replace(/'/g, "''")}'::jsonb` : `'${String(v).replace(/'/g, "''")}'`;
+const call = (db, who, fn, args = {}) => asUser(db, uid(who), tx => tx.query(`select ${fn}(${Object.entries(args).map(([k, v]) => `${k} => ${lit(v)}`).join(', ')}) as r`)).then(r => r.rows[0].r);
+const fails_ = async (p, re) => { try { await p; return false; } catch (e) { return re ? re.test(e.message) : true; } };
+const one = async (db, q, p = []) => (await db.query(q, p)).rows[0];
+const xpOf = async (db, n) => Number((await one(db, 'select coalesce(sum(xp),0) s from arena_xp where person=$1', [uid(n)])).s);
+const istDay = (off = 0) => new Date(Date.now() + 19800000 + off * 86400000).toISOString().slice(0, 10);
+const addDays = (ymd, n) => new Date(Date.parse(ymd + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+const mondayOf = ymd => { const d = new Date(ymd + 'T00:00:00Z'); return addDays(ymd, -((d.getUTCDay() + 6) % 7)); };
+// same formula as arena_points, written separately so the test checks it
+const formula = (u, w, q, t) => { const c = [[40, u], [35, w], [15, q], [10, t]].filter(x => x[1] !== null); const den = c.reduce((a, x) => a + x[0], 0); return den ? Math.round(1000 * c.reduce((a, x) => a + x[0] * Math.min(1, Math.max(0, x[1])), 0) / den) : null; };
+
+const PEOPLE = [[1, 'zameel', 'Zameel', 'owner', ''], [2, 'akhil', 'Akhil', 'crm', ''], [3, 'sales1', 'Zameel Sales', 'sales', ''], [4, 'prabha', 'Prabha', 'head', ''],
+  [5, 'ajays', 'Ajay S', 'lead', 'Logo'], [6, 'raashith', 'Raashith', 'lead', 'Packaging'], [7, 'velu', 'Velu', 'designer', 'Logo'], [8, 'ajayr', 'Ajay R', 'designer', 'Packaging'],
+  [9, 'smith', 'Smith', 'designer', 'Logo'], [10, 'giya', 'Giyafrin', 'designer', 'Logo'], [11, 'test', 'Test Account', 'designer', 'Logo'], [12, 'jeni', 'Jeni', 'designer', 'R&D'], [13, 'liza', 'Liza', 'hr', '']];
+async function seedPeople(db) {
+  for (const [n, u, name, role, team] of PEOPLE) { await db.query('insert into auth.users values ($1)', [uid(n)]); await db.query('insert into profiles(id,username,name,role,team) values ($1,$2,$3,$4,$5)', [uid(n), u, name, role, team]); }
+}
+let pc = 0;
+async function project(db, { service = 'Logo', designer = null, lead = 5, stage = 'revisions', start, since, meeting = '2000-01-01', total = 10000, paid = 0 }) {
+  pc++;
+  const r = await one(db, `insert into projects(code,client,service,start_date,stage,stage_since,designer_id,lead_id,meeting_at) values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id`,
+    [`P-${String(pc).padStart(4, '0')}`, `Client ${pc}`, service, start, stage, since || start, designer && uid(designer), lead && uid(lead), meeting]);
+  await db.query('insert into project_money values ($1,$2)', [r.id, total]);
+  if (paid) await db.query(`insert into payments(project_id,amount,kind,note) values ($1,$2,'advance','Advance')`, [r.id, paid]);
+  return r.id;
+}
+// a daily report written on a past day (as the app would have saved it that day at noon IST)
+const report = (db, n, pid, day, status = 'working', note = 'Worked on the concepts today') =>
+  db.query(`insert into work_reports(project_id,who,day,status,note,updated_at) values ($1,$2,$3,$4,$5, ($3::date::timestamp + interval '12 hours') at time zone 'Asia/Kolkata')
+            on conflict (project_id,who,day) do update set status=excluded.status, note=excluded.note, updated_at=excluded.updated_at`, [pid, uid(n), day, status, note]);
+
+// =====================================================================================================
+// PART A: a finished week in the past (score, fairness, days off, ties, snapshot, privacy)
+// =====================================================================================================
+{
+  const db = await freshDb();
+  await seedPeople(db);
+  const W = mondayOf(addDays(istDay(), -14)), D = i => addDays(W, i);   // Mon..Sun = D(0)..D(6)
+  await db.query(`update arena_settings set enabled = true, pilot_start = ($1::date::timestamp at time zone 'Asia/Kolkata') where id = 1`, [W]);
+  check((await one(db, `select arena_points(0.9, 0.8, 1, 1) p`)).p === 890, 'published example: 90/80/100/100 = 890');
+  check((await one(db, `select arena_points(1, 1, null, null) p`)).p === 1000 && (await one(db, `select arena_points(0, 0, 0, 0) p`)).p === 0, '0% and 100% cases');
+  check((await one(db, `select arena_points(null, null, null, null) p`)).p === null, 'no applicable work = no score');
+  check((await one(db, `select arena_points(1.5, -1, null, null) p`)).p === formula(1, 0, null, null), 'attainment is capped to 0..1');
+
+  // Velu: 7 logo projects, all on time. Ajay R: 2 packaging projects. Smith: 2 logo projects, one late. Giyafrin: assigned on Friday. Jeni: opted out. Test account: excluded.
+  const velu = []; for (let i = 0; i < 7; i++) velu.push(await project(db, { designer: 7, start: D(-1) }));
+  const ajayr = [await project(db, { service: 'Packaging', designer: 8, lead: 6, start: D(0) }), await project(db, { service: 'Packaging', designer: 8, lead: 6, start: D(0) })];
+  const smithOk = await project(db, { designer: 9, start: D(-1) }), smithLate = await project(db, { designer: 9, stage: 'concepts', start: D(-10), since: D(0) });
+  const giya = await project(db, { designer: null, start: D(-1) });
+  const jeni = await project(db, { designer: 12, start: D(-1) });
+  const test = await project(db, { designer: 11, start: D(-1) });
+  const oldLate = await project(db, { designer: 9, stage: 'revisions', start: D(-60), since: D(-20) });   // already late before the pilot: must not count
+  await db.query(`update arena_proj_hist set valid_from = '-infinity'`);
+  await db.query(`insert into arena_proj_hist(project_id, valid_from, designer_id, lead_id, stage, stage_since, start_date, service, meeting_at)
+                  select id, ($2::date::timestamp at time zone 'Asia/Kolkata') - interval '1 hour', $3, lead_id, stage, stage_since, start_date, service, meeting_at from projects where id = $1`, [giya, D(4), uid(10)]);
+  await db.query(`insert into arena_days_off(day, person, note) values ($1, null, 'Holiday'), ($2, $3, '')`, [D(1), D(2), uid(7)]);
+  await db.query(`insert into arena_players(person, public) values ($1, false)`, [uid(12)]);
+  await db.query(`insert into arena_players(person, excluded) values ($1, true)`, [uid(11)]);
+
+  await report(db, 7, velu[0], D(-1));                                   // before the pilot: nothing
+  for (const d of [0, 3, 4, 5]) for (const p of velu) await report(db, 7, p, D(d));   // Tue holiday, Wed off, Sun not a work day
+  await report(db, 7, velu[0], D(0), 'working', 'Changed the note again, same day');   // a re-save earns nothing more
+  for (const d of [0, 2, 3, 4, 5]) for (const p of ajayr) await report(db, 8, p, D(d));
+  for (const d of [0, 2, 3, 4, 5]) { await report(db, 9, smithOk, D(d), d === 5 ? 'review' : 'working'); if (d !== 2) await report(db, 9, smithLate, D(d), d === 5 ? 'review' : 'working'); await report(db, 9, oldLate, D(d)); }
+  await report(db, 10, giya, D(4), 'working', 'ok');                     // too short to count
+  await report(db, 10, giya, D(5));
+  for (const d of [0, 2, 3, 4, 5]) { await report(db, 12, jeni, D(d)); await report(db, 11, test, D(d)); }
+  await db.query(`update arena_reviews set status = 'accepted', reviewed_at = ($2::date::timestamp + interval '15 hours') at time zone 'Asia/Kolkata', reviewer = $3 where project_id = $1`, [smithOk, D(5), uid(5)]);
+  await db.query(`update arena_reviews set status = 'returned', reviewed_at = ($2::date::timestamp + interval '15 hours') at time zone 'Asia/Kolkata', reviewer = $3, review_note = 'Thicker strokes' where project_id = $1`, [smithLate, D(5), uid(5)]);
+
+  check(await xpOf(db, 7) === 80, `Velu: 4 complete work days x 20 XP = 80 (got ${await xpOf(db, 7)})`);
+  check((await one(db, `select count(*)::int n from arena_xp where person = $1 and arena_day_of(at) = $2`, [uid(7), D(-1)])).n === 0, 'no XP before the pilot start');
+  check(await xpOf(db, 9) === 4 * 20 + 2 * 30, `Smith: 4 complete days + 2 review submissions = 140 (got ${await xpOf(db, 9)})`);
+  check(await xpOf(db, 10) === 20, 'Giyafrin: a 2-character note does not count, a real one does');
+  check(await xpOf(db, 11) === 0, 'excluded test account earns nothing');
+
+  const sc = async n => (await one(db, `select arena_score($1, $2, $3) s`, [uid(n), W, D(6)])).s;
+  const sv = await sc(7), sa = await sc(8), ss = await sc(9), sg = await sc(10), sj = await sc(12);
+  check(sv.score === 1000 && sv.eligible_days === 4, `Velu (7 projects, holiday + day off skipped): 1000 over 4 days (got ${sv.score}/${sv.eligible_days})`);
+  check(sa.score === 1000, `Ajay R (2 projects) scores the same as Velu (7 projects) for the same completeness (got ${sa.score})`);
+  const expSmith = formula((4 + 2 / 3) / 5, 4 / 8, 1 / 2, null);   // Wednesday: 2 of 3 projects reported
+  check(ss.score === expSmith, `Smith: updates 93%, on time 50%, quality 50% = ${expSmith} (got ${ss.score} ${JSON.stringify([ss.updates.attainment, ss.work.attainment, ss.quality.attainment])})`);
+  check(Number(ss.work.attainment) === 0.5, 'a project already late before the pilot is left out; sent-for-review days are left out');
+  check(sg.provisional === true && sg.eligible_days === 2, 'Giyafrin: only 2 eligible days -> provisional');
+  check(sj.score === 1000, 'Jeni (opted out) still gets her own score');
+  check((await one(db, `select arena_streak($1, $2) n`, [uid(7), D(6)])).n === 4, 'streak skips Sunday, the holiday and the day off');
+
+  // client waiting: one of Ajay R's projects goes to the client from Wednesday -> not due, no penalty
+  await db.query(`insert into arena_proj_hist(project_id, valid_from, designer_id, lead_id, stage, stage_since, start_date, service, meeting_at)
+                  select id, ($2::date::timestamp at time zone 'Asia/Kolkata') - interval '1 hour', designer_id, lead_id, 'withclient', $2::date, start_date, service, meeting_at from projects where id = $1`, [ajayr[1], D(2)]);
+  await db.query(`delete from work_reports where project_id = $1 and day >= $2`, [ajayr[1], D(2)]);
+  check((await sc(8)).score === 1000, 'waiting for the client does not lower the designer\'s score');
+
+  // ranking, ties, provisional, opt-out, excluded; the week is finalized because it ended more than 2 days ago
+  const board = await call(db, 7, 'arena_board', { p_week: W });
+  const names = board.rows.map(r => r.displayName);
+  check(board.final === true, 'past week is final');
+  check(JSON.stringify(board.rows.map(r => [r.displayName, r.rank])) === JSON.stringify([['Ajay', 1], ['Velu', 1], ['Smith', 3]]), `ties share rank 1, next is 3 (got ${JSON.stringify(board.rows)})`);
+  check(!names.includes('Giyafrin') && !names.includes('Jeni') && !names.includes('Test'), 'provisional, opted-out and excluded people are not on the board');
+  check(board.rows.every(r => JSON.stringify(Object.keys(r).sort()) === '["displayName","leaguePoints","rank"]'), 'board rows carry ONLY displayName, rank, leaguePoints');
+  check(JSON.stringify(Object.keys(board).sort()) === '["computed_at","enabled","final","rows","week_end","week_start"]', 'board has no other top-level data');
+  await report(db, 9, smithOk, D(2), 'done', 'Late edit after the week was final');
+  const board2 = await call(db, 7, 'arena_board', { p_week: W });
+  check(JSON.stringify(board2.rows) === JSON.stringify(board.rows), 'final week snapshot does not change afterwards');
+
+  // privacy at the database layer
+  check(await fails_(asUser(db, uid(7), tx => tx.query('select * from arena_xp'))), 'designer cannot read the XP ledger directly');
+  check(await fails_(asUser(db, uid(7), tx => tx.query('select * from arena_week_snap'))), 'designer cannot read score snapshots directly');
+  check(await fails_(asUser(db, uid(7), tx => tx.query(`select arena_award('${uid(7)}','daily_reports','x','x','hack', now())`))), 'designer cannot call the internal award function');
+  check(await fails_(asUser(db, uid(7), tx => tx.query(`select arena_score('${uid(9)}','${W}','${D(6)}')`))), 'designer cannot read another person\'s score breakdown');
+  check(await fails_(call(db, 7, 'arena_admin'), /Owner/), 'designer cannot open the owner controls');
+  check(await fails_(call(db, 4, 'arena_admin'), /Owner/), 'Creative Head cannot open the owner controls');
+  const adm = await call(db, 1, 'arena_admin');
+  check(adm.players.some(p => p.name === 'Smith'), 'owner sees each person in the control center');
+  check(await fails_(asUser(db, null, tx => tx.query(`select arena_board()`))), 'not logged in: no leaderboard');
+  console.log('part A done');
+}
+
+// =====================================================================================================
+// PART B: today, through the same functions the app calls (reviews, CRM, assignment, rules, safety)
+// =====================================================================================================
+{
+  const db = await freshDb();
+  await seedPeople(db);
+  const T = istDay();
+  await db.query(`update arena_settings set enabled = true, pilot_start = now() - interval '2 days', work_days = '{1,2,3,4,5,6,7}' where id = 1`);
+  const p1 = await project(db, { designer: 7, start: addDays(T, -2) });
+  const p2 = await project(db, { designer: 5, start: addDays(T, -2) });             // Ajay S designs this one himself
+  const p3 = await project(db, { designer: 9, start: addDays(T, -2) });
+  await db.query(`update arena_proj_hist set valid_from = '-infinity'`);
+
+  await call(db, 7, 'add_work_report', { pid: p1, p_status: 'review', p_note: 'Three concepts ready for review' });
+  check(await xpOf(db, 7) === 50, `report sent for review: 30 + day complete 20 = 50 (got ${await xpOf(db, 7)})`);
+  await call(db, 7, 'add_work_report', { pid: p1, p_status: 'review', p_note: 'Three concepts ready for review' });
+  await call(db, 7, 'add_work_report', { pid: p1, p_status: 'review', p_note: 'Three concepts ready, small fix' });
+  check(await xpOf(db, 7) === 50, 'saving again / double click earns nothing more');
+  const rq = await call(db, 5, 'arena_review_queue');
+  check(rq.length === 1 && rq[0].designer === 'Velu', 'team lead sees the waiting review');
+  check((await call(db, 6, 'arena_review_queue')).length === 0, 'the other team\'s lead does not see it');
+  check(await fails_(call(db, 7, 'arena_review', { p_id: rq[0].id, p_accept: true }), /team lead|Creative Head/), 'designer cannot approve');
+  check(await fails_(call(db, 6, 'arena_review', { p_id: rq[0].id, p_accept: true }), /team lead|Creative Head/), 'other team lead cannot approve');
+  check(await fails_(call(db, 5, 'arena_review', { p_id: rq[0].id, p_accept: false, p_note: '' }), /Write what needs to change/), 'sending back needs a reason');
+  await call(db, 5, 'arena_review', { p_id: rq[0].id, p_accept: true, p_note: 'Nice' });
+  check(await xpOf(db, 7) === 75 && await xpOf(db, 5) === 15, 'accept: designer +25, reviewer +15');
+  check(await fails_(call(db, 5, 'arena_review', { p_id: rq[0].id, p_accept: true }), /already/), 'cannot review twice');
+  check((await one(db, `select count(*)::int n from project_log where project_id = $1 and note like 'Review accepted by Ajay S%'`, [p1])).n === 1, 'review shows in the project history');
+
+  await call(db, 5, 'add_work_report', { pid: p2, p_status: 'review', p_note: 'My own logo concepts' });
+  const own = (await call(db, 5, 'arena_review_queue'));
+  check(own.length === 0, 'a lead does not get his own work to review');
+  const ownId = (await one(db, `select id from arena_reviews where project_id = $1`, [p2])).id;
+  check(await fails_(call(db, 5, 'arena_review', { p_id: ownId, p_accept: true }), /own work/), 'no self-approval');
+  await call(db, 4, 'arena_review', { p_id: ownId, p_accept: false, p_note: 'Try a bolder mark' });
+  const me5 = await call(db, 5, 'arena_me');
+  check(me5.missions.some(m => m.title.startsWith('Changes asked')), 'sent back work shows as a mission for the designer');
+  check((await one(db, `select count(*)::int n from project_log where note like 'Sent back for changes by Prabha: Try a bolder mark'`)).n === 1, 'send-back reason goes to the project history');
+
+  // CRM: discovery, brief, handover, payment, delivery, closing and moving back
+  const p4 = await project(db, { designer: null, start: T, meeting: null, total: 8000, paid: 4000 });
+  await call(db, 2, 'save_discovery', { pid: p4, p_meet: 'meet.google.com/x', p_answers: {}, p_reactions: [], p_decision: '' });
+  for (const st of ['ended', 'sent', 'confirmed']) await call(db, 2, 'discovery_status', { pid: p4, p_status: st });
+  check(await xpOf(db, 2) === 70, `discovery 25 + brief sent 20 + handover 25 = 70 (got ${await xpOf(db, 2)})`);
+  await call(db, 2, 'meeting_done', { pid: p4 });
+  check(await xpOf(db, 2) === 70, 'handover is not paid twice');
+  await call(db, 2, 'add_payment', { pid: p4, p_amount: 4000, p_kind: 'payment' });
+  await call(db, 2, 'add_payment', { pid: p4, p_amount: 500, p_kind: 'refund' });
+  check(await xpOf(db, 2) === 90, 'payment entered +20, refund +0');
+  await call(db, 2, 'add_payment', { pid: p4, p_amount: 500, p_kind: 'payment' });
+  await call(db, 2, 'move_stage', { pid: p4, p_stage: 'delivered' });
+  await call(db, 2, 'move_stage', { pid: p4, p_stage: 'closed' });
+  const before = await xpOf(db, 2);
+  check(before === 90 + 20 + 30 + 20, `delivered +30, closed +20 (got ${before})`);
+  await call(db, 2, 'move_stage', { pid: p4, p_stage: 'revisions' });
+  check(await xpOf(db, 2) === before - 50, 'moving a closed project back takes those points back (audited reversal rows)');
+  check((await one(db, `select count(*)::int n from arena_xp where kind = 'reversal'`)).n === 2, 'two reversal rows, nothing deleted');
+
+  // assignment on time (first designer only)
+  const p5 = await project(db, { designer: null, start: T, meeting: new Date(Date.now() - 3600000).toISOString() });
+  const h0 = await xpOf(db, 4);
+  await call(db, 4, 'assign_designer', { pid: p5, p_designer: uid(9) });
+  check(await xpOf(db, 4) === h0 + 20, 'Creative Head: project assigned within 24 hours +20');
+  await call(db, 4, 'assign_designer', { pid: p5, p_designer: uid(7) });
+  check(await xpOf(db, 4) === h0 + 20, 'changing the designer earns nothing');
+  const p6 = await project(db, { designer: null, start: T, meeting: new Date(Date.now() - 5 * 86400000).toISOString() });
+  const l0 = await xpOf(db, 5);
+  await call(db, 5, 'assign_designer', { pid: p6, p_designer: uid(7) });
+  check(await xpOf(db, 5) === l0, 'late assignment earns nothing (and loses nothing)');
+  await call(db, 1, 'assign_designer', { pid: p6, p_designer: uid(9) });
+  check(await xpOf(db, 1) === 0, 'the founder never earns Arena points');
+
+  // own settings, aliases, appeals, days off
+  check(await fails_(call(db, 9, 'arena_set_me', { p_public: true, p_alias: 'x'.repeat(30) }), /24/), 'alias max 24 characters');
+  await call(db, 9, 'arena_set_me', { p_public: true, p_alias: 'Pixel King' });
+  check((await call(db, 9, 'arena_me')).player.alias === 'Pixel King', 'alias saved');
+  await call(db, 9, 'arena_appeal', { p_week: T, p_message: 'My Monday report is missing' });
+  check((await call(db, 1, 'arena_admin')).appeals.length === 1, 'owner sees the appeal');
+  check(await fails_(call(db, 7, 'arena_day_off_set', { p_day: T }), /Owner or HR/), 'designer cannot add days off');
+  await call(db, 13, 'arena_day_off_set', { p_day: addDays(T, 1), p_note: 'Diwali' });
+  check((await one(db, 'select count(*)::int n from arena_days_off')).n === 1, 'HR can add a holiday');
+
+  // rule change applies from now on only
+  await call(db, 1, 'arena_rule_set', { p_key: 'payment_entered', p_xp: 40, p_active: true });
+  const p7 = await project(db, { designer: null, start: T, total: 5000 });
+  await call(db, 2, 'add_payment', { pid: p7, p_amount: 1000, p_kind: 'advance' });
+  check((await one(db, `select xp from arena_xp where person = $1 and rule_key = 'payment_entered' order by at desc, id desc limit 1`, [uid(2)])).xp === 40, 'new rule version used for new events');
+  check((await one(db, `select count(*)::int n from arena_xp where rule_key = 'payment_entered' and xp = 20`)).n === 2, 'earlier points keep the old value');
+  check(await fails_(call(db, 4, 'arena_rule_set', { p_key: 'payment_entered', p_xp: 400, p_active: true }), /Owner/), 'only the owner changes rules');
+
+  // reconcile is safe to repeat
+  await call(db, 1, 'arena_reconcile');
+  check((await call(db, 1, 'arena_reconcile')) === 0, 'second reconcile adds nothing');
+
+  // a broken Arena never blocks CRM work
+  await db.query('alter table arena_xp rename to arena_xp_off');
+  const ok = await call(db, 9, 'add_work_report', { pid: p3, p_status: 'working', p_note: 'Still saves when Arena breaks' }).then(() => true, () => false);
+  await db.query('alter table arena_xp_off rename to arena_xp');
+  check(ok, 'CRM report saves even if Arena processing fails');
+  check((await one(db, 'select count(*)::int n from arena_errors')).n >= 1, 'the failure is written to arena_errors');
+
+  // switched off: CRM works, Arena is quiet
+  await call(db, 1, 'arena_settings_set', { p: { enabled: false } });
+  const xpBefore = await xpOf(db, 9);
+  await call(db, 9, 'add_work_report', { pid: p3, p_status: 'review', p_note: 'Arena off, report still saved' });
+  check(await xpOf(db, 9) === xpBefore, 'no points while Arena is off');
+  check((await call(db, 9, 'arena_me')).enabled === false && (await call(db, 9, 'arena_board')).enabled === false, 'Arena screens report "off"');
+  check((await one(db, `select count(*)::int n from work_reports where project_id = $1 and note like 'Arena off%'`, [p3])).n === 1, 'the report itself is saved');
+  check(await fails_(call(db, 1, 'arena_settings_set', { p: { enabled: true, pilot_start: '' } }), /pilot start/), 'cannot switch on without a pilot start');
+  check((await one(db, `select count(*)::int n from arena_audit where action = 'settings'`)).n >= 1, 'settings changes are audited');
+  console.log('part B done');
+}
+
+console.log(`${passed} checks passed, ${fails.length} failed`);
+if (fails.length) process.exit(1);
