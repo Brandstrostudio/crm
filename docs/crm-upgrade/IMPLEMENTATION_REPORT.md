@@ -58,3 +58,20 @@ Brief: `BRANDSTRO_CRM_UPGRADE_MASTER_PROMPT.md` (3 Dec 2026). Branch: `feature/c
 **Bugs found and fixed while testing:** a sheet closing and a new page opening at the same moment could land on the old page (history race); sheets were under the phone header; "Add project"/"Add closed deal" sheets were not closed by browser Back.
 
 **Tests (local, fake Supabase on PGlite + Chrome):** database 107/107; new browser suite 69/69; logic 45/45; quote parser pass. Existing Python suites via `uitest/legacy_run_windows.mjs` (maps the old top menu to the sidebar and opens each role's old first page): p2 24/24, d 24/24, p5 17/18 (only "Discovery (2)" text — the count is now a badge), ui 43/44 (known wrong-password 400), q — same 3 failures as before the upgrade (stale tile name, "logo item" check, PDF page count needs Linux tools).
+
+## Founder review round 1 (3 Dec 2026) — fixed and added
+
+Owner decisions: monthly report amounts for **Creative Head only** (leads/designers see "Paid / Payment pending"); HR sees **salaries + office cash book**, not client payments.
+
+| Request | Status | Where |
+|---|---|---|
+| "Today" tiles squashed on Arena (all dashboards) | Fixed: proper grid | `shell.css` (.wk-tiles) |
+| Monthly report: who completed which projects, value, paid / pending | Added for Owner, CRM, Creative Head (amounts), Team Leads and designers (own scope, no amounts) | `monthly_report`, `monthly.jsx` |
+| Client Manager can make and send quotations | Restored: Quotes tab + "Make quotation" on leads (the server already allowed it) | `App.jsx`, `sheets.jsx` |
+| Client Manager reminders: agreement shared, agreement confirmed, kick-off call, discovery, work shared, feedback, balance requested, payment received, files delivered, review | Added: checklist on every project (tick / auto), follow-up list on Arena, WhatsApp with ready message; ticks go to the project history | `client_checklist`, `checklist_mark`, `logic.js CHECKLIST`, `crm.jsx` |
+| Founder: download statistics PDF | Added on Overview and Arena (month picker), server numbers, IST time, definitions | `owner_stats`, `owner.jsx` |
+| Founder master view: leads not called, no WhatsApp, quotes without reply 3+ days, new projects | Added as tiles on the Founder Arena | `OwnerLeadTiles` |
+| Everyone: own photo and name; photo on the leaderboard | Added (photo shrunk to 128 px; sidebar/user button opens "My profile") | `set_my_profile`, `profile.jsx` |
+| HR cum Admin: attendance in/out (late marked), leave (also excuses check-ins), office cash in/out with categories and removal reasons, salaries, monthly payroll from attendance with adjustment and "Mark paid" (goes to cash book), holidays, rules | Added | `upgrade2.sql` HR section, `hr.jsx` |
+
+Tests: database 130/130, browser 87/87 (all roles: designer, both leads, Creative Head, Client Manager, Sales, HR, Founder), logic 51/51; legacy suites unchanged from the pre-upgrade baseline.

@@ -4,6 +4,7 @@ import { DiscDoneForm } from './discovery.jsx';
 import * as L from './logic.js';
 import { Field } from './ui.jsx';
 import { AssignForm, WORK_STATUS, isActive } from './team.jsx';
+import { ChecklistBox } from './crm.jsx';
 
 const fmtAt = iso => { const d = new Date(new Date(iso).getTime() + 19800000); return `${L.fmtDay(L.daysToYmd(Math.floor(d.getTime() / L.DAY_MS)))}, ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`; };
 const num = v => { const n = Number(String(v).replace(/[, ]/g, '')); return Number.isFinite(n) ? n : NaN; };
@@ -78,6 +79,7 @@ export function ProjectSheet({ id, projects, data, role, money, act, today, onCl
         {canAssign && <button className="btn upd" style={{ gridColumn: 'span 2' }} onClick={() => setMode('assign')}>{p.designer_id ? 'Change designer' : 'Assign designer'}</button>}
         <button className="btn ghost" style={{ gridColumn: 'span 2' }} onClick={() => setMode('note')}>Add note</button></div>}
       {isActive(p) && !p.designer_id && <div className="warnbox">No designer is assigned to this project yet.</div>}
+      {canEdit && <ChecklistBox p={p} rows={(data.checklist || []).filter(r => r.project_id === p.id)} act={act} stages={data.stages} today={today} />}
       {reports.length > 0 && <><div className="lbl">Daily work reports</div><div className="tl">{reports.slice(0, 10).map(r => <div className="tli" key={r.id}><div className="dot NOTE">{(names.get(r.who) || '?')[0]}</div><div><div className="tt">{names.get(r.who) || 'Someone'}: {WORK_STATUS[r.status]}</div><div className="tm">{L.fmtDay(r.day)}</div><div className="tn">{r.note}</div></div></div>)}</div></>}
 
       <div className="lbl">History</div>
@@ -232,7 +234,7 @@ export function LeadSheet({ id, data, role, act, today, setSheet, onClose, openQ
       <Field label="Follow up on"><input type="date" value={follow} min={today} onChange={e => setFollow(e.target.value)} /></Field>
       <Field label="Note (optional)"><textarea value={note} onChange={e => setNote(e.target.value)} placeholder="What did the client say?" /></Field>
       <button className="btn save" disabled={!status || (needsAmount && !(num(amount) > 0)) || (status === 'won' && num(advance) > num(amount))} onClick={save}>Save</button>
-      {(role === 'owner' || role === 'sales') && !['won', 'lost'].includes(l.status) && <button className="btn upd" style={{ marginTop: 10, width: '100%' }} onClick={() => { onClose(); openQuote(l); }}>Make quotation</button>}
+      {['owner', 'sales', 'crm'].includes(role) && !['won', 'lost'].includes(l.status) && <button className="btn upd" style={{ marginTop: 10, width: '100%' }} onClick={() => { onClose(); openQuote(l); }}>Make quotation</button>}
       {l.status === 'won' && <div className="inforow" style={{ marginTop: 10 }}><span>Deal {L.inr(l.won_amount)}</span><span>Advance {L.inr(l.won_advance)}</span></div>}
       {(role === 'owner' || role === 'crm') && l.status === 'won' && !l.project_id && <button className="btn upd save" style={{ marginTop: 10 }} onClick={() => setSheet({ kind: 'add', lead: l })}>Create project from this lead</button>}
       <div className="lbl">History</div>

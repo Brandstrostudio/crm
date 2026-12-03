@@ -241,11 +241,12 @@ begin
   return jsonb_build_object('day', d, 'settings', (select to_jsonb(s) from hr_settings s where id = 1),
     'workday', extract(isodow from d)::int = any(array(select unnest(work_days) from arena_settings where id = 1)),
     'holiday', (select note from arena_days_off where day = d and person is null limit 1),
+    'holidays', (select coalesce(jsonb_agg(jsonb_build_object('day', o.day, 'note', o.note) order by o.day), '[]'::jsonb) from arena_days_off o where o.person is null and o.day >= d - 30),
     'people', (select coalesce(jsonb_agg(jsonb_build_object('person', p.id, 'name', p.name, 'role', p.role, 'team', p.team,
         'status', a.status, 'in_time', a.in_time, 'out_time', a.out_time, 'note', a.note,
         'late', a.in_time is not null and a.in_time > (select office_start + make_interval(mins => grace_min) from hr_settings where id = 1),
         'on_leave', exists (select 1 from hr_leaves l where l.person = p.id and d between l.from_day and l.to_day)) order by p.role, p.name), '[]'::jsonb)
-      from profiles p left join attendance a on a.person = p.id and a.day = d where p.active and p.role <> 'owner'));
+      from profiles p left join attendance a on a.person = p.id and a.day = d where p.active and p.role <> 'owner' and p.username not like '%.sales'));   -- the founder's own sales login is not staff
 end $$;
 
 create or replace function hr_attendance_set(p_person uuid, p_day date, p_status text, p_in time default null, p_out time default null, p_note text default '') returns void
@@ -343,7 +344,7 @@ language plpgsql security definer set search_path = public as $$
 declare m0 date := date_trunc('month', coalesce(p_month, (now() at time zone 'Asia/Kolkata')::date))::date; c record;
 begin
   perform hr_ok();
-  if p_recalc then for c in select id from profiles where active and role <> 'owner' loop perform hr_payroll_calc(c.id, m0); end loop; end if;
+  if p_recalc then for c in select id from profiles where active and role <> 'owner' and username not like '%.sales' loop perform hr_payroll_calc(c.id, m0); end loop; end if;
   return jsonb_build_object('month', m0, 'settings', (select to_jsonb(s) from hr_settings s where id = 1),
     'rows', (select coalesce(jsonb_agg(to_jsonb(r) || jsonb_build_object('name', p.name, 'role', p.role, 'salary', coalesce(sp.monthly_salary, 0)) order by p.role, p.name), '[]'::jsonb)
              from payroll r join profiles p on p.id = r.person left join staff_pay sp on sp.person = r.person where r.month = m0),

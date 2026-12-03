@@ -50,4 +50,19 @@ eq([L.levelOf(0).level, L.levelOf(0).title], [1, 'Rookie'], 'start'); eq(L.level
 eq(L.levelOf(12000).title, 'Brandstro Legend', 'top'); eq([L.levelOf(50000).level, L.levelOf(50000).next, L.levelOf(50000).progress], [30, null, 1], 'above the top: XP counts, level stays 30');
 eq(L.levelOf(-5).level, 1, 'negative safe'); eq(L.levelOf(1000).toNext, L.LEVELS[L.levelOf(1000).level] - 1000, 'xp to next level');
 eq(L.weekStart('2026-12-03'), '2026-11-30', 'week starts Monday'); eq(L.weekStart('2026-11-30'), '2026-11-30', 'Monday itself'); eq(L.weekStart('2026-12-06'), '2026-11-30', 'Sunday belongs to the week before');
+// Client Manager checklist
+{
+  const today = '2026-12-10';
+  const p = { id: 'a', client: 'A', start_date: '2026-12-08', stage: 'brief', stage_since: '2026-12-08', meeting_at: null, total: 10000, balance: 5000 };
+  const c = L.checklistFor(p, [], today); const g = k => c.find(x => x.key === k);
+  eq([g('welcome').state, g('agreement').state, g('call').state, g('agreement_ok').state, g('shared').state], ['overdue', 'overdue', 'overdue', 'later', 'later'], 'new project: welcome, agreement, call due');
+  const c2 = L.checklistFor(p, [{ step: 'agreement', done_at: '2026-12-08T10:00:00Z' }], today);
+  eq([c2.find(x => x.key === 'agreement').state, c2.find(x => x.key === 'agreement_ok').state, c2.find(x => x.key === 'agreement_ok').due], ['done', 'due', '2026-12-10'], 'agreement shared -> confirmation due 2 days later');
+  const q = { ...p, stage: 'payment', stage_since: '2026-12-09', meeting_at: 'x', balance: 0 };
+  const c3 = L.checklistFor(q, [], today); const h = k => c3.find(x => x.key === k);
+  eq([h('discovery').state, h('payment').state, h('delivered').state], ['done', 'done', 'overdue'], 'paid in payment stage -> deliver the files');
+  eq(L.crmReminders([{ ...p, stage: 'closed' }], [], today).length, 0, 'closed projects give no reminders');
+  eq(L.crmReminders([{ ...p, start_date: '2026-09-01' }], [], today).length, 0, 'old imported projects: no welcome/agreement reminders');
+  eq(L.crmReminders([p, { ...p, id: 'b', client: 'B', start_date: '2026-12-10', stage_since: '2026-12-10' }], [], today).map(r => r.project.client)[0], 'A', 'most overdue first');
+}
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

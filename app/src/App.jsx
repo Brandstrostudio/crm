@@ -11,6 +11,10 @@ import { ArenaStrip, ArenaView, XpBurst, useArenaFx, MomentQueue, FxCards } from
 import { confettiRain } from './fx-engine.js';
 import { Shell } from './shell.jsx';
 import { ReportsView } from './work.jsx';
+import { MonthlyReportView } from './monthly.jsx';
+import { HrView } from './hr.jsx';
+import { ProfilePanel } from './profile.jsx';
+import { StatsPdfButton } from './owner.jsx';
 
 const PAGE = {
   home: ['Overview', 'How Brandstro is doing today.'],
@@ -22,7 +26,8 @@ const PAGE = {
   assign: ['Assign & track', 'Give each project a designer and see who is working on what.'],
   today: ['My day', 'Your projects and today\'s work report.'],
   team: ['Team', 'Everyone who can log in, and what they can see.'],
-  hr: ['Team', 'Attendance and leave.'],
+  hr: ['HR & Admin', 'Attendance, leave, cash book and salaries.'],
+  monthly: ['Monthly report', 'Who completed which projects, and what is waiting for payment.'],
   arena: ['Arena', 'Your day, your progress and the league.'],
   reports: ['Reports', 'Daily check-ins and Team Lead reports.']
 };
@@ -65,7 +70,8 @@ export default function App() {
   const [qPrefill, setQPrefill] = useState(null);     // lead being quoted
   const [disc, setDisc] = useState(null);               // project whose discovery page is open
   const [selected, setSelected] = useState(null);       // project open in the side panel (laptop / desktop)
-  const [arena, setArena] = useState(null);             // my Arena status (null = off or not loaded; never blocks the CRM)
+  const [arena, setArena] = useState(null);
+  const [profOpen, setProfOpen] = useState(false);             // my Arena status (null = off or not loaded; never blocks the CRM)
   const wide = useWide(1100);
   const say = useCallback(m => { setToast(m); clearTimeout(say.t); say.t = setTimeout(() => setToast(''), 3200); }, []);
 
@@ -78,13 +84,13 @@ export default function App() {
   const arenaOn = !!(arena && arena.enabled);
   // Arena is first and the landing page for every role
   const tabs = useMemo(() => ({
-    owner: [['arena', 'Arena'], ['home', 'Overview'], ['discovery', 'Discovery'], ['projects', 'Projects'], ['leads', 'Leads'], ['quotes', 'Quotes'], ['assign', 'Assign'], ['reports', 'Reports'], ['team', 'Team']],
-    crm: [['arena', 'Arena'], ['discovery', 'Discovery'], ['projects', 'Projects'], ['leads', 'Leads']],
+    owner: [['arena', 'Arena'], ['home', 'Overview'], ['discovery', 'Discovery'], ['projects', 'Projects'], ['leads', 'Leads'], ['quotes', 'Quotes'], ['assign', 'Assign'], ['reports', 'Reports'], ['monthly', 'Monthly report'], ['hr', 'HR & Admin'], ['team', 'Team']],
+    crm: [['arena', 'Arena'], ['discovery', 'Discovery'], ['projects', 'Projects'], ['leads', 'Leads'], ['quotes', 'Quotes'], ['monthly', 'Monthly report']],
     sales: [['arena', 'Arena'], ['leads', 'Leads'], ['quotes', 'Quotes'], ['sales', 'My sales']],
-    head: [['arena', 'Arena'], ['assign', 'Assign'], ['projects', 'Projects'], ['reports', 'Reports']],
-    lead: [['arena', 'Arena'], ['assign', 'Assign'], ['today', 'My day'], ['projects', 'Projects'], ['reports', 'Reports']],
-    designer: [['arena', 'Arena'], ['today', 'My day'], ['projects', 'Projects']],
-    hr: [['arena', 'Arena'], ['hr', 'Team']]
+    head: [['arena', 'Arena'], ['assign', 'Assign'], ['projects', 'Projects'], ['reports', 'Reports'], ['monthly', 'Monthly report']],
+    lead: [['arena', 'Arena'], ['assign', 'Assign'], ['today', 'My day'], ['projects', 'Projects'], ['reports', 'Reports'], ['monthly', 'Monthly report']],
+    designer: [['arena', 'Arena'], ['today', 'My day'], ['projects', 'Projects'], ['monthly', 'Monthly report']],
+    hr: [['arena', 'Arena'], ['hr', 'HR & Admin']]
   }[role] || []), [role]);
   // a link to a page this role cannot open (or no link): go to Arena, without adding a Back step
   useEffect(() => { if (role && tabs.length && !tabs.some(t => t[0] === tab)) { setTabState(tabs[0][0]); window.history.replaceState({ tab: tabs[0][0] }, '', '#' + tabs[0][0]); } }, [role, tabs, tab]);
@@ -202,10 +208,11 @@ export default function App() {
   const pg = PAGE[tab] || ['', ''];
   const open = sheet && sheet.kind;
   return (
-    <Shell tabs={tabs} tab={tab} setTab={k => { setDisc(null); setSheet(null); setTab(k); }} name={profile.name} title={L.titleOf(role, profile.team)} badges={{ discovery: waitingDisc }} onRefresh={reload} onSignOut={signOut}>
+    <Shell tabs={tabs} tab={tab} setTab={k => { setDisc(null); setSheet(null); setTab(k); }} name={profile.name} title={L.titleOf(role, profile.team)} avatar={data && data.avatars ? data.avatars[profile.id] : null} onProfile={() => setProfOpen(true)} badges={{ discovery: waitingDisc }} onRefresh={reload} onSignOut={signOut}>
       {!disc && <div className="pagehead">
         <div><h2>{pg[0]}</h2><p>{pg[1]}</p></div>
         {(role === 'owner' || role === 'crm') && tab === 'projects' && <button className="cta" onClick={() => openSheet({ kind: 'add' })}><Icon n="plus" /><span>Add project</span></button>}
+        {role === 'owner' && tab === 'home' && <StatsPdfButton today={today} say={say} />}
         {(role === 'owner' || role === 'crm') && tab === 'leads' && <button className="cta" onClick={() => openSheet({ kind: 'closed' })}><Icon n="plus" /><span>Add closed deal</span></button>}
       </div>}
       {loadErr && <div className="warnbox" style={{ margin: '8px 16px' }}>{loadErr}</div>}
@@ -222,8 +229,10 @@ export default function App() {
       {data && !disc && tab === 'team' && <TeamView {...ctx} />}
       {data && !disc && tab === 'arena' && <ArenaView {...ctx} />}
       {data && !disc && tab === 'reports' && <ReportsView {...ctx} />}
+      {data && !disc && tab === 'monthly' && <MonthlyReportView {...ctx} />}
+      {data && !disc && tab === 'hr' && <HrView {...ctx} />}
+      {profOpen && <ProfilePanel profile={profile} avatar={data && data.avatars ? data.avatars[profile.id] : null} act={act} onClose={async saved => { setProfOpen(false); if (saved) setProfile(await api.currentProfile()); }} />}
       {data && disc && <DiscoveryView {...ctx} pid={disc} onBack={closeDiscovery} />}
-      {tab === 'hr' && !disc && <div className="empty">HR tools (attendance and leave) come in a later phase.</div>}
       {loading && data && <div className="spin" />}
       <Sheet open={!!open} onClose={closeSheet}>
         {open === 'project' && <ProjectSheet {...ctx} id={sheet.id} onClose={closeSheet} />}

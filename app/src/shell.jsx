@@ -1,11 +1,12 @@
 // Application shell: left sidebar on laptops/desktops (can be narrowed to icons), a menu drawer on phones and tablets.
 import React, { useState, useEffect, useRef } from 'react';
 import { Icon } from './ui.jsx';
+import { Avatar } from './profile.jsx';
 
-export const NAV_ICON = { arena: 'trophy', home: 'list', discovery: 'phone', projects: 'doc', leads: 'chat', quotes: 'rupee', assign: 'users', reports: 'note', team: 'users', today: 'clock', sales: 'star', hr: 'users' };
+export const NAV_ICON = { monthly: 'star', arena: 'trophy', home: 'list', discovery: 'phone', projects: 'doc', leads: 'chat', quotes: 'rupee', assign: 'users', reports: 'note', team: 'users', today: 'clock', sales: 'star', hr: 'users' };
 const initials = s => (String(s || '?').trim().split(/\s+/).slice(0, 2).map(w => Array.from(w)[0] || '').join('') || '?').toUpperCase();
 
-export function Shell({ tabs, tab, setTab, name, title, badges = {}, onRefresh, onSignOut, children }) {
+export function Shell({ tabs, tab, setTab, name, title, avatar, onProfile, badges = {}, onRefresh, onSignOut, children }) {
   const [open, setOpen] = useState(false);
   const [mini, setMini] = useState(() => { try { return localStorage.getItem('nav_mini') === '1'; } catch (e) { return false; } });
   const firstLink = useRef(null);
@@ -31,8 +32,10 @@ export function Shell({ tabs, tab, setTab, name, title, badges = {}, onRefresh, 
             </button>))}
         </nav>
         <div className="side-me">
-          <div className="avatar" aria-hidden="true">{initials(name)}</div>
-          <div className="side-who"><b>{name}</b><small>{title}</small></div>
+          <button className="side-whobtn" onClick={() => { setOpen(false); onProfile && onProfile(); }} title="My profile" aria-label="My profile: name and photo">
+            <Avatar name={name} src={avatar} size={42} />
+            <span className="side-who"><b>{name}</b><small>{title}</small></span>
+          </button>
           <div className="side-tools">
             <button className="round" aria-label="Refresh" title="Refresh" onClick={onRefresh}><Icon n="refresh" /></button>
             <button className="round" aria-label="Sign out" title="Sign out" onClick={onSignOut}><Icon n="out" /></button>
@@ -45,7 +48,7 @@ export function Shell({ tabs, tab, setTab, name, title, badges = {}, onRefresh, 
           <button className="round" aria-label="Open menu" aria-expanded={open} onClick={() => setOpen(true)}><Icon n="menu" /></button>
           <img className="mtop-mark" src="./mark.png" alt="Brandstro" />
           <span className="mtop-title">{(tabs.find(t => t[0] === tab) || [])[1] || ''}</span>
-          <div className="avatar small" aria-hidden="true">{initials(name)}</div>
+          <button className="side-whobtn" onClick={onProfile} aria-label="My profile"><Avatar name={name} src={avatar} size={36} /></button>
         </header>
         {children}
       </div>

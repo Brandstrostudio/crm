@@ -6,6 +6,7 @@ import * as api from './api.js';
 import * as L from './logic.js';
 import { Icon, Field } from './ui.jsx';
 import { CheckinCards, TeamReportCard, RoleToday } from './work.jsx';
+import { OwnerLeadTiles, StatsPdfButton } from './owner.jsx';
 import { confettiCannons, confettiRain, sparkBurst, fireworks, coinsTo, screenGlow, shake, bigFxOn, setBigFx } from './fx-engine.js';
 
 const pct = a => (a === null || a === undefined ? null : Math.round(Number(a) * 100));
@@ -142,7 +143,7 @@ export function Podium({ rows, isMe }) {
       {order.map((r, i) => r ? (
         <div key={i} role="listitem" className={`ar-step p${r.rank === 1 ? 1 : i === 0 ? 2 : 3}${isMe(r) ? ' ar-me' : ''}`} aria-label={`Rank ${r.rank}: ${r.displayName}, ${r.leaguePoints} points`}>
           {r.rank === 1 && <span className="ar-crown" aria-hidden="true"><Icon n="crown" size={22} /></span>}
-          <div className="ar-av">{initialsOf(r.displayName)}</div>
+          <div className="ar-av">{r.avatar ? <img src={r.avatar} alt="" /> : initialsOf(r.displayName)}</div>
           <b className="ar-pn">{r.displayName}{isMe(r) ? ' (you)' : ''}</b>
           <span className="ar-pts">{r.leaguePoints}</span>
           <div className="ar-block"><span>{r.rank}</span></div>
@@ -170,7 +171,7 @@ function Leaderboard({ arena }) {
       {board && board.rows.length > 0 && <>
         <Podium key={week} rows={board.rows} isMe={isMe} />
         <ol className="ar-list">
-          {board.rows.map((r, i) => <li key={i} className={isMe(r) ? 'ar-me' : ''}><span className="ar-rk">{r.rank}</span><span className="ar-nm">{r.displayName}</span><b>{r.leaguePoints}</b></li>)}
+          {board.rows.map((r, i) => <li key={i} className={isMe(r) ? 'ar-me' : ''}><span className="ar-rk">{r.rank}</span>{r.avatar ? <img className="ar-li-av" src={r.avatar} alt="" /> : <span className="ar-li-av">{initialsOf(r.displayName)}</span>}<span className="ar-nm">{r.displayName}</span><b>{r.leaguePoints}</b></li>)}
         </ol>
         <div className="fine">Shared board shows only name, rank and points. Ties share a rank. Updated {ago(board.computed_at)}.</div>
       </>}
@@ -288,7 +289,7 @@ function OwnerToday({ setTab }) {
   );
 }
 
-export function ArenaView({ arena, role, profile, projects, data, act, say, setTab, setSheet, reloadArena, fx }) {
+export function ArenaView({ arena, role, profile, projects, data, act, say, setTab, setSheet, reloadArena, fx, today }) {
   const [openKey, setOpenKey] = useState(null);
   const on = !!(arena && arena.enabled);
   const lv = on ? L.levelOf(arena.xp_total) : null, w = on ? arena.week : null;
@@ -299,9 +300,9 @@ export function ArenaView({ arena, role, profile, projects, data, act, say, setT
       <h2 className="wk-h">Today</h2>
       {role === 'designer' && <CheckinCards profile={profile} projects={projects} act={act} openKey={openKey && openKey.startsWith('checkin:') ? openKey.slice(8) : null} onOpened={() => setOpenKey(null)} />}
       {role === 'lead' && <TeamReportCard act={act} openKey={openKey === 'teamreport' ? 1 : null} onOpened={() => setOpenKey(null)} />}
-      {['crm', 'head', 'sales', 'owner'].includes(role) && <RoleToday role={role} projects={projects} data={data} setTab={setTab} setSheet={setSheet} />}
-      {role === 'owner' && <OwnerToday setTab={setTab} />}
-      {role === 'hr' && <div className="box fine" style={{ marginTop: 0 }}>Holidays and staff days off can be added in the Owner's Arena controls. HR tools come in a later phase.</div>}
+      {['crm', 'head', 'sales', 'owner'].includes(role) && <RoleToday role={role} projects={projects} data={data} setTab={setTab} setSheet={setSheet} act={act} />}
+      {role === 'owner' && <><OwnerToday setTab={setTab} /><h2>Leads and projects</h2><OwnerLeadTiles setTab={setTab} /><StatsPdfButton today={today} say={say} /></>}
+      {role === 'hr' && <div className="tiles wk-tiles"><button className="tile wk-tile" onClick={() => setTab('hr')}><div className="ic"><Icon n="clock" /></div><b>›</b><span>Today's attendance</span></button><button className="tile wk-tile" onClick={() => setTab('hr')}><div className="ic"><Icon n="rupee" /></div><b>›</b><span>Cash book & salaries</span></button></div>}
 
       {role !== 'owner' && !arena && <div className="box fine">Arena progress could not load. Your work above is not affected. <button className="lnk" onClick={reloadArena}>Try again</button></div>}
       {on && role !== 'owner' && <>

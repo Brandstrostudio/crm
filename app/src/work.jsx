@@ -5,6 +5,7 @@ import * as api from './api.js';
 import * as L from './logic.js';
 import { Icon, Field } from './ui.jsx';
 import { isActive } from './team.jsx';
+import { RemindersBox } from './crm.jsx';
 
 const SLOT = { am: ['Pre-lunch check-in', 'What you did / plan this morning, and anything blocking you.'], pm: ['End-of-day check-in', 'What you finished, what is in progress, and tomorrow\'s next step.'] };
 const PROGRESS = [['started', 'Started'], ['in_progress', 'In progress'], ['review', 'Sent for review'], ['done', 'Done'], ['blocked', 'Blocked'], ['waiting', 'Waiting for client']];
@@ -174,13 +175,14 @@ export function ReportsView({ role, projects, today }) {
 }
 
 // ------------------------------------------------------------------ "today" block for roles without check-ins
-export function RoleToday({ role, projects, data, setTab, setSheet }) {
+export function RoleToday({ role, projects, data, setTab, setSheet, act }) {
   const active = projects.filter(isActive);
   const tile = (label, n, tab, ic, urgent) => <button key={label} className={'tile wk-tile' + (urgent && n ? ' urgent' : '')} onClick={() => setTab(tab)}><div className="ic"><Icon n={ic} /></div><b>{n}</b><span>{label}</span></button>;
   if (role === 'crm' || role === 'owner') {
     const disc = active.filter(p => !p.meeting_at).length, wait = active.filter(p => p.st.owner === 'Client' && p.stage !== 'payment').length;
     const pay = projects.filter(p => p.stage === 'payment').length, late = active.filter(p => p.st.state === 'late').length, silent = active.filter(p => p.st.state === 'silent').length;
-    return <div className="tiles wk-tiles">{tile('Discovery calls pending', disc, 'discovery', 'phone', true)}{tile('Client silent — follow up', silent, 'projects', 'chat', true)}{tile('Waiting for client', wait, 'projects', 'clock')}{tile('Payment follow-up', pay, 'projects', 'rupee')}{tile('Late projects', late, 'projects', 'alert', true)}</div>;
+    return <><div className="tiles wk-tiles">{tile('Discovery calls pending', disc, 'discovery', 'phone', true)}{tile('Client silent — follow up', silent, 'projects', 'chat', true)}{tile('Waiting for client', wait, 'projects', 'clock')}{tile('Payment follow-up', pay, 'projects', 'rupee')}{tile('Late projects', late, 'projects', 'alert', true)}</div>
+      {role === 'crm' && <><h2>Follow-ups</h2><RemindersBox projects={projects} data={data} act={act} setSheet={setSheet} today={L.todayIST()} /></>}</>;
   }
   if (role === 'head') {
     const need = active.filter(p => !p.designer_id && p.meeting_at).length, late = active.filter(p => p.st.state === 'late').length, wait = active.filter(p => !p.meeting_at).length;

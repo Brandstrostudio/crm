@@ -49,7 +49,12 @@ export async function loadAll(role) {
     money ? get(c.from('payments').select('project_id,amount,at,kind').limit(20000)) : [],
     leadsOk ? (async () => { const r = await c.from('leads').select('*', { count: 'exact' }).order('received_at', { ascending: false }).limit(1500); leadCount = r.count ?? null; return unwrap(r); })() : []
   ]);
-  return { stages, profiles, projects, feedback, totals, payments, leads, leadCount, reports: reports.map(r => ({ ...r, day: String(r.day).slice(0, 10) })), briefs, discovery };
+  const [checklist, extras] = await Promise.all([
+    money ? get(c.from('client_checklist').select('*').limit(20000)) : [],
+    get(c.from('profile_extra').select('*').limit(500)).catch(() => [])
+  ]);
+  return { stages, profiles, projects, feedback, totals, payments, leads, leadCount, reports: reports.map(r => ({ ...r, day: String(r.day).slice(0, 10) })), briefs, discovery, checklist,
+    avatars: Object.fromEntries((extras || []).map(x => [x.person, x.avatar])) };
 }
 // Cheap check (no rows, just the number) used every minute to notice new leads.
 export async function leadCount() {
@@ -132,3 +137,22 @@ export const saveTeamReport = (p, submit) => rpc('save_team_report', { p, p_subm
 export const teamReports = (from, to) => rpc('team_reports_list', { p_from: from || null, p_to: to || null });
 export const workSettingsSet = p => rpc('work_settings_set', { p });
 export const arenaTeamBoard = week => rpc('arena_team_board', { p_week: week || null });
+
+// ---------- Upgrade 2: checklist, profile, monthly report, founder statistics, HR ----------
+export const checklistMark = (pid, step, done, note) => rpc('checklist_mark', { pid, p_step: step, p_done: !!done, p_note: note || '' });
+export const setMyProfile = (name, avatar, clear) => rpc('set_my_profile', { p_name: name ?? null, p_avatar: avatar ?? null, p_clear_avatar: !!clear });
+export const monthlyReport = month => rpc('monthly_report', { p_month: month || null });
+export const ownerStats = (from, to) => rpc('owner_stats', { p_from: from || null, p_to: to || null });
+export const hrAttendance = day => rpc('hr_attendance', { p_day: day || null });
+export const hrAttendanceSet = (person, day, status, tin, tout, note) => rpc('hr_attendance_set', { p_person: person, p_day: day, p_status: status || null, p_in: tin || null, p_out: tout || null, p_note: note || '' });
+export const hrLeaveAdd = (person, from, to, kind, note) => rpc('hr_leave_add', { p_person: person, p_from: from, p_to: to, p_kind: kind, p_note: note || '' });
+export const hrLeaveRemove = id => rpc('hr_leave_remove', { p_id: id });
+export const hrLeaves = from => rpc('hr_leaves_list', { p_from: from || null });
+export const hrSettingsSet = p => rpc('hr_settings_set', { p });
+export const hrPaySet = (person, salary) => rpc('hr_pay_set', { p_person: person, p_salary: Number(salary) });
+export const hrPayroll = (month, recalc = true) => rpc('hr_payroll', { p_month: month || null, p_recalc: !!recalc });
+export const hrPayrollSet = (id, adj, note) => rpc('hr_payroll_set', { p_id: id, p_adjustment: Number(adj) || 0, p_note: note || '' });
+export const hrPayrollPay = (id, mode) => rpc('hr_payroll_pay', { p_id: id, p_mode: mode || 'bank' });
+export const hrCashAdd = (day, dir, cat, amount, mode, note) => rpc('hr_cash_add', { p_day: day, p_direction: dir, p_category: cat, p_amount: Number(amount), p_mode: mode || 'cash', p_note: note || '' });
+export const hrCashRemove = (id, reason) => rpc('hr_cash_remove', { p_id: id, p_reason: reason });
+export const hrCash = month => rpc('hr_cash_list', { p_month: month || null });

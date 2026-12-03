@@ -178,3 +178,43 @@ export function levelOf(xp) {
 }
 // Monday of the week (IST date in, IST date out)
 export const weekStart = ymd => { const d = ymdToDays(ymd); if (d === null) return ''; const dow = (new Date(d * DAY_MS).getUTCDay() + 6) % 7; return daysToYmd(d - dow); };
+
+// ---------- Client Manager checklist: what to do for each client, and when it is due ----------
+// kind: 'tick' = the Client Manager ticks it; 'auto' = the CRM knows it from the project (discovery, payment, delivery).
+// when(p) returns the date (YYYY-MM-DD) the step becomes due, or null if it does not apply yet.
+const stageIn = (p, ...s) => s.includes(p.stage);
+// welcome / agreement / call / discovery only for projects started in the last 21 days (old imported projects would only add noise)
+const early = (p, today) => p.start_date && !stageIn(p, 'closed', 'cancelled', 'hold') && (!today || ymdToDays(today) - ymdToDays(p.start_date) <= 21);
+export const CHECKLIST = [
+  { key: 'welcome', label: 'Welcome message sent', hint: 'Advance received: thank them and explain the next steps.', kind: 'tick', template: 'welcome', when: (p, d, t) => (early(p, t) ? p.start_date : null) },
+  { key: 'agreement', label: 'Agreement shared', hint: 'Share the agreement / terms with the client.', kind: 'tick', when: (p, d, t) => (early(p, t) ? p.start_date : null) },
+  { key: 'agreement_ok', label: 'Agreement confirmed by the client', hint: 'Client replied OK to the agreement.', kind: 'tick', when: (p, done) => (done.agreement ? addDaysYmd(String(done.agreement).slice(0, 10), 2) : null) },
+  { key: 'call', label: 'Kick-off call done', hint: 'Call the client, explain how the project will go.', kind: 'tick', when: (p, d, t) => (early(p, t) ? addDaysYmd(p.start_date, 1) : null) },
+  { key: 'discovery', label: 'Discovery call done', kind: 'auto', done: p => !!p.meeting_at, when: (p, d, t) => (early(p, t) ? addDaysYmd(p.start_date, 1) : null) },
+  { key: 'shared', label: 'Work shared with the client', hint: 'Send the direction / concepts and ask for feedback.', kind: 'tick', template: 'concepts', when: p => (stageIn(p, 'withclient') ? p.stage_since : null) },
+  { key: 'feedback', label: 'Client feedback collected', hint: 'Get the client\'s comments and pass them to the team.', kind: 'tick', template: 'reminder', when: p => (stageIn(p, 'withclient') ? addDaysYmd(p.stage_since, 1) : null) },
+  { key: 'payment_ask', label: 'Balance payment requested', hint: 'Send the balance reminder.', kind: 'tick', template: 'payment', when: p => (stageIn(p, 'payment') ? p.stage_since : null) },
+  { key: 'payment', label: 'Final payment received', kind: 'auto', done: p => p.total > 0 && p.balance <= 0, when: p => (stageIn(p, 'payment') ? addDaysYmd(p.stage_since, 2) : null) },
+  { key: 'delivered', label: 'Final files delivered', kind: 'auto', done: p => stageIn(p, 'delivered', 'closed'), when: p => (stageIn(p, 'payment') && p.total > 0 && p.balance <= 0 ? p.stage_since : null) },
+  { key: 'review', label: 'Review requested', hint: 'Thank the client and ask for a review.', kind: 'tick', template: 'review', when: p => (stageIn(p, 'delivered') ? addDaysYmd(p.stage_since, 1) : null) }
+];
+// one project's checklist: each step with done / due / overdue / later
+export function checklistFor(p, rows, today) {
+  const done = {}; (rows || []).forEach(r => { done[r.step] = r.done_at || true; });
+  return CHECKLIST.map(s => {
+    const isDone = s.kind === 'auto' ? !!s.done(p) : !!done[s.key];
+    const due = s.when(p, done, today);
+    const days = due ? (ymdToDays(today) - ymdToDays(due)) : null;
+    const state = isDone ? 'done' : due === null ? 'later' : days > 0 ? 'overdue' : days === 0 ? 'due' : 'upcoming';
+    return { ...s, done: isDone, doneAt: s.kind === 'tick' && done[s.key] !== true ? done[s.key] : null, due, late: days > 0 ? days : 0, state };
+  });
+}
+// all reminders for the Client Manager: steps due today or overdue, worst first
+export function crmReminders(projects, rows, today) {
+  const by = new Map(); (rows || []).forEach(r => { (by.get(r.project_id) || by.set(r.project_id, []).get(r.project_id)).push(r); });
+  const out = [];
+  projects.filter(p => !stageIn(p, 'closed', 'cancelled', 'hold')).forEach(p => {
+    checklistFor(p, by.get(p.id), today).filter(s => s.state === 'overdue' || s.state === 'due').forEach(s => out.push({ project: p, step: s }));
+  });
+  return out.sort((a, b) => b.step.late - a.step.late || String(a.project.client).localeCompare(b.project.client));
+}
