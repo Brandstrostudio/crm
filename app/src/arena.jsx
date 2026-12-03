@@ -14,7 +14,7 @@ const reducedMotion = () => typeof matchMedia !== 'undefined' && matchMedia('(pr
 export const arenaTabFor = role => ({ designer: 'today', lead: 'assign', head: 'assign', crm: 'discovery' }[role]);
 
 // ------------------------------------------------------------------ small pieces
-function Bar({ value, gold }) {
+export function Bar({ value, gold }) {
   const v = Math.max(0, Math.min(1, Number(value) || 0));
   return <div className={'ar-bar' + (gold ? ' gold' : '')} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(v * 100)}><i style={{ width: `${v * 100}%` }} /></div>;
 }
@@ -125,7 +125,7 @@ export function ReviewQueue({ act }) {
 }
 
 // ------------------------------------------------------------------ leaderboard
-function Podium({ rows, isMe }) {
+export function Podium({ rows, isMe }) {
   const top = rows.filter(r => r.rank <= 3).slice(0, 3);
   if (!top.length) return null;
   const order = [top[1], top[0], top[2]];   // 2nd left, 1st centre, 3rd right
