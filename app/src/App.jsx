@@ -15,6 +15,8 @@ import { MonthlyReportView } from './monthly.jsx';
 import { HrView } from './hr.jsx';
 import { ProfilePanel } from './profile.jsx';
 import { StatsPdfButton } from './owner.jsx';
+import { setTemplates } from './discovery.js';
+import { useNotifications, Bell, Inbox, ProjectFlags, QuestionEditor } from './ops.jsx';
 
 const PAGE = {
   home: ['Overview', 'How Brandstro is doing today.'],
@@ -109,7 +111,7 @@ export default function App() {
     if (!role) return;
     setLoading(true); setLoadErr('');
     reloadArena();   // separate call: if Arena fails, the CRM still loads
-    try { setData(await api.loadAll(role)); } catch (e) { setLoadErr(e.message); } finally { setLoading(false); }
+    try { const d = await api.loadAll(role); setTemplates(d.templates); setData(d); } catch (e) { setLoadErr(e.message); } finally { setLoading(false); }
   }, [role, reloadArena]);
   useEffect(() => { reload(); }, [reload]);
   useEffect(() => {   // refresh when the phone comes back to the app
@@ -146,6 +148,8 @@ export default function App() {
   const [moments, setMoments] = useState([]);   // one celebration at a time
   const pushMoment = useCallback(m => setMoments(ms => ms.length > 4 ? ms : [...ms, { ...m, id: Date.now() + Math.random() }]), []);
   const fx = useArenaFx(arena, profile && !profile.none ? profile.id : null, pushCard, pushMoment);
+  const notes = useNotifications(role ? profile : null);
+  const [inbox, setInbox] = useState(false), [qEdit, setQEdit] = useState(false);
   // team wins: check every 30 seconds while the app is open (everyone in the CRM, if the owner has celebrations on)
   const celebrate = !!(arena && arena.enabled && arena.celebrations);
   useEffect(() => {
@@ -171,7 +175,7 @@ export default function App() {
   const today = L.todayIST();
   const money = role === 'owner' || role === 'crm';
 
-  const projects = useMemo(() => {
+  const allProjects = useMemo(() => {
     if (!data) return [];
     const tot = new Map(data.totals.map(t => [t.project_id, Number(t.total)]));
     const paid = new Map();
@@ -179,13 +183,17 @@ export default function App() {
     const fb = new Map();
     data.feedback.forEach(f => { (fb.get(f.project_id) || fb.set(f.project_id, []).get(f.project_id)).push(f); });
     const names = new Map(data.profiles.map(p => [p.id, p.name]));
+    const rctx = { today, workItems: data.workItems || [], money: role === 'owner' || role === 'crm' };
     return data.projects.map(p => {
       const st = L.projectState(p, data.stages, today);
       const total = tot.get(p.id) || 0, pd = paid.get(p.id) || 0;
-      return { ...p, st, total, paid: pd, balance: total - pd, rev: L.revisionStatus(p.category, fb.get(p.id) || []),
+      const x = { ...p, st, total, paid: pd, balance: total - pd, rev: L.revisionStatus(p.category, fb.get(p.id) || []),
         designerName: names.get(p.designer_id) || '', leadName: names.get(p.lead_id) || '' };
+      x.risk = L.riskOf(x, rctx);
+      return x;
     });
-  }, [data, today]);
+  }, [data, today, role]);
+  const live = useMemo(() => allProjects.filter(p => !p.archived_at), [allProjects]);   // archived (deleted) projects: Owner only, kept apart
 
   if (profile === undefined) return <div id="load">Loading...</div>;
   if (!api.configured()) return <div className="login"><img className="biglogo" src="./logo-full.png" alt="Brandstro" /><h1>Setup needed</h1><p className="muted">Open config.js and paste your Supabase URL and key.</p></div>;
@@ -203,16 +211,19 @@ export default function App() {
   const openDiscovery = pid => whenSettled(() => { setSheet(null); window.history.pushState({ tab: window.location.hash.slice(1), disc: 1 }, '', window.location.hash); setDisc(pid); window.scrollTo({ top: 0 }); });
   const closeDiscovery = () => { if (window.history.state && window.history.state.disc) window.history.back(); else setDisc(null); reload(); };
   const signOut = async () => { await api.signOut(); setProfile(null); setData(null); setArena(null); setSelected(null); };
-  const ctx = { openDiscovery, role, profile, data, projects, today, money, act, say, reload, arena, reloadArena, fx, setTab, setSheet: openSheet, wide, selected, setSelected, openQuote, qPrefill, clearPrefill: () => setQPrefill(null) };
+  const projects = live, archived = allProjects.filter(p => p.archived_at);
+  const goNote = n => { setInbox(false); if (n.project_id && allProjects.some(p => p.id === n.project_id)) openSheet({ kind: 'project', id: n.project_id }); else setTab(tabs.some(t => t[0] === n.tab) ? n.tab : 'arena'); };
+  const ctx = { openDiscovery, role, profile, data, projects, archived, today, money, act, say, reload, arena, reloadArena, fx, setTab, setSheet: openSheet, wide, selected, setSelected, openQuote, qPrefill, clearPrefill: () => setQPrefill(null) };
   const waitingDisc = projects.filter(p => isActive(p) && !p.meeting_at).length;
   const pg = PAGE[tab] || ['', ''];
   const open = sheet && sheet.kind;
   return (
-    <Shell tabs={tabs} tab={tab} setTab={k => { setDisc(null); setSheet(null); setTab(k); }} name={profile.name} title={L.titleOf(role, profile.team)} avatar={data && data.avatars ? data.avatars[profile.id] : null} onProfile={() => setProfOpen(true)} badges={{ discovery: waitingDisc }} onRefresh={reload} onSignOut={signOut}>
+    <Shell tabs={tabs} tab={tab} setTab={k => { setDisc(null); setSheet(null); setTab(k); }} name={profile.name} title={L.titleOf(role, profile.team)} avatar={data && data.avatars ? data.avatars[profile.id] : null} onProfile={() => setProfOpen(true)} badges={{ discovery: waitingDisc }} bell={<Bell notes={notes} onOpen={() => setInbox(true)} />} onRefresh={() => { reload(); notes.load(); }} onSignOut={signOut}>
       {!disc && <div className="pagehead">
         <div><h2>{pg[0]}</h2><p>{pg[1]}</p></div>
         {(role === 'owner' || role === 'crm') && tab === 'projects' && <button className="cta" onClick={() => openSheet({ kind: 'add' })}><Icon n="plus" /><span>Add project</span></button>}
-        {role === 'owner' && tab === 'home' && <StatsPdfButton today={today} say={say} />}
+        {role === 'owner' && tab === 'home' && <StatsPdfButton today={today} say={say} projects={projects} />}
+        {(role === 'owner' || role === 'crm') && tab === 'discovery' && <button className="cta ghostcta" onClick={() => setQEdit(true)}><Icon n="note" /><span>Edit questions</span></button>}
         {(role === 'owner' || role === 'crm') && tab === 'leads' && <button className="cta" onClick={() => openSheet({ kind: 'closed' })}><Icon n="plus" /><span>Add closed deal</span></button>}
       </div>}
       {loadErr && <div className="warnbox" style={{ margin: '8px 16px' }}>{loadErr}</div>}
@@ -232,10 +243,12 @@ export default function App() {
       {data && !disc && tab === 'monthly' && <MonthlyReportView {...ctx} />}
       {data && !disc && tab === 'hr' && <HrView {...ctx} />}
       {profOpen && <ProfilePanel profile={profile} avatar={data && data.avatars ? data.avatars[profile.id] : null} act={act} onClose={async saved => { setProfOpen(false); if (saved) setProfile(await api.currentProfile()); }} />}
+      {inbox && <Inbox notes={notes} onGo={goNote} onClose={() => setInbox(false)} />}
+      {qEdit && <QuestionEditor act={act} onClose={() => setQEdit(false)} />}
       {data && disc && <DiscoveryView {...ctx} pid={disc} onBack={closeDiscovery} />}
       {loading && data && <div className="spin" />}
       <Sheet open={!!open} onClose={closeSheet}>
-        {open === 'project' && <ProjectSheet {...ctx} id={sheet.id} onClose={closeSheet} />}
+        {open === 'project' && <ProjectSheet {...ctx} projects={allProjects} id={sheet.id} onClose={closeSheet} />}
         {open === 'add' && <AddProjectSheet {...ctx} lead={sheet.lead} onClose={closeSheet} />}
         {open === 'closed' && <ClosedDealSheet {...ctx} setSheet={setSheet} onClose={closeSheet} />}
         {open === 'discdone' && <DiscDoneSheet {...ctx} id={sheet.id} onClose={closeSheet} />}
@@ -250,7 +263,7 @@ export default function App() {
 }
 
 // ------------------------------------------------------------------ projects board
-function ProjectsView({ role, projects, money, setSheet, wide, selected, setSelected, ...ctx }) {
+function ProjectsView({ role, projects, archived, money, setSheet, wide, selected, setSelected, ...ctx }) {
   const [filter, setFilter] = useState('action');
   const [q, setQ] = useState(''), [archive, setArchive] = useState(false);
   const active = projects.filter(p => !['done', 'off'].includes(p.st.state));
@@ -261,12 +274,14 @@ function ProjectsView({ role, projects, money, setSheet, wide, selected, setSele
     pay: projects.filter(p => p.st.state !== 'off' && p.balance > 0 && (p.stage === 'payment' || p.stage === 'delivered')),
     review: projects.filter(p => p.stage === 'delivered'),
     meet: active.filter(p => !p.meeting_at),
+    risk: active.filter(p => ['High', 'Critical'].includes(p.risk.band)).sort((a, b) => b.risk.score - a.risk.score),
+    urgent: active.filter(p => p.urgent),
     all: active
   };
-  const tiles = [['action', 'Needs action', 'alert'], ['late', 'Late', 'clock'], ...(money ? [['silent', 'Client silent', 'chat'], ['pay', 'Payment due', 'rupee']] : []), ['review', 'Review pending', 'star'], ...(money ? [['meet', 'Discovery due', 'phone']] : []), ['all', 'All active', 'list']];
-  const base = archive ? projects : sets[filter];
+  const tiles = [['action', 'Needs action', 'alert'], ['risk', 'At risk', 'flame'], ...(sets.urgent.length ? [['urgent', 'Urgent', 'bolt']] : []), ['late', 'Late', 'clock'], ...(money ? [['silent', 'Client silent', 'chat'], ['pay', 'Payment due', 'rupee']] : []), ['review', 'Review pending', 'star'], ...(money ? [['meet', 'Discovery due', 'phone']] : []), ['all', 'All active', 'list']];
+  const base = archive ? [...projects, ...(archived || [])] : sets[filter] || sets.action;
   const ql = q.trim().toLowerCase();
-  const list = base.filter(p => !ql || `${p.client} ${p.brand} ${p.designerName} ${p.leadName} ${p.code}`.toLowerCase().includes(ql)).sort(L.compareProjects);
+  const list = base.filter(p => !ql || `${p.client} ${p.brand} ${p.designerName} ${p.leadName} ${p.code}`.toLowerCase().includes(ql)).sort(filter === 'risk' && !archive ? () => 0 : L.compareProjects);
   useEffect(() => { if (wide && !selected && list.length) setSelected(list[0].id); }, [wide, selected, list.length]);   // eslint-disable-line
   const search = (
     <div className="bar">
@@ -293,7 +308,7 @@ function ProjectsView({ role, projects, money, setSheet, wide, selected, setSele
             </div>
           </section>
           <section className="detailpane">
-            {selected ? <ProjectSheet key={selected} {...ctx} role={role} projects={projects} money={money} id={selected} onClose={() => setSelected(null)} /> : <div className="empty">Select a project to see its details.</div>}
+            {selected ? <ProjectSheet key={selected} {...ctx} role={role} projects={[...projects, ...(archived || [])]} money={money} id={selected} onClose={() => setSelected(null)} /> : <div className="empty">Select a project to see its details.</div>}
           </section>
         </div>
       ) : (<>
@@ -313,7 +328,7 @@ function DarkItem({ p, money, on, onClick }) {
   return (
     <button className={'ditem' + (on ? ' on' : '')} onClick={onClick}>
       <div className="av">{initials(p.client)}</div>
-      <div className="who"><div className="nm">{p.client}</div><div className={'st ' + cls}>{s.stageName}: {s.label}</div>{isActive(p) && !p.meeting_at && <div className="st due">Discovery pending</div>}{isActive(p) && p.meeting_at && !p.designer_id && <div className="st late">Needs a designer</div>}</div>
+      <div className="who"><div className="nm">{p.client}</div><div className={'st ' + cls}>{s.stageName}: {s.label}</div>{isActive(p) && !p.meeting_at && <div className="st due">Discovery pending</div>}{isActive(p) && p.meeting_at && !p.designer_id && <div className="st late">Needs a designer</div>}{(p.urgent || p.archived_at || (p.risk && ['High', 'Critical'].includes(p.risk.band))) && <div className="st late">{p.archived_at ? 'Deleted (archived)' : p.urgent ? 'URGENT' : p.risk.band + ' risk'}</div>}</div>
       <div className="r"><span className="dayp">{s.finalDue ? `Day ${s.day}/${s.finalDue}` : `Day ${s.day}`}</span>{money && p.balance > 0 && <b>{L.inr(p.balance)}</b>}</div>
     </button>
   );
@@ -332,6 +347,7 @@ function ProjectCard({ p, money, role, setSheet }) {
       <div className={'status ' + s.state}>{s.stageName}: {s.label}</div>
       <div className="pills">
         <span className="pill">{p.service}</span>
+        <ProjectFlags p={p} />
         {p.designerName && <span className="pill">{p.designerName}</span>}
         {isActive(p) && !p.meeting_at && <span className="pill warn">Discovery pending</span>}
         {isActive(p) && p.meeting_at && !p.designer_id && <span className="pill due">Needs a designer</span>}

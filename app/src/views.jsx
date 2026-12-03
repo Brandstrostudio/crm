@@ -3,6 +3,7 @@ import * as api from './api.js';
 import * as L from './logic.js';
 import { Icon, Field } from './ui.jsx';
 import { ReportFeed, WORK_STATUS, isActive } from './team.jsx';
+import { TrackBox } from './ops.jsx';
 
 const istStartISO = ymd => new Date(L.ymdToDays(ymd) * L.DAY_MS - 19800000).toISOString();
 const istMonthStart = today => today.slice(0, 8) + '01';
@@ -154,6 +155,7 @@ export function TeamView({ data, act, say, reload, profile }) {
           </div>))}
       </div>
       <div className="fine">Switching someone off blocks their login at once. Their history stays.</div>
+      <TrackBox data={data} act={act} />
     </div>
   );
 }

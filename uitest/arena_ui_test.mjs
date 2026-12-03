@@ -183,7 +183,7 @@ await hr.locator('.box input[type=number]').first().fill('350'); await hr.locato
 check((await hr.innerText('body')).includes('₹350'), 'HR adds an expense to the cash book');
 await hr.click('.hr-seg button:has-text("Salaries")'); await hr.waitForTimeout(1200);
 check(await hr.locator('table.hr-pay tbody tr').count() > 5, 'payroll lists staff for the month');
-check(!(await hr.innerText('body')).includes('Kanz'), 'HR sees no client projects or client payments');
+check(!(await hr.innerText('body')).includes('Kanz'), 'HR salary page shows no client projects');
 // profile photo and name
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR42mP8z8Dwn4GBgYGJAQoAIQQC/0p3YeYAAAAASUVORK5CYII=', 'base64');
 const pb = (await d.locator('.mtop .side-whobtn').isVisible()) ? d.locator('.mtop .side-whobtn') : d.locator('.side-whobtn').first(); await clearFx(d); await pb.click();
@@ -194,8 +194,117 @@ check(bd.rows.some(r => r.displayName === 'Velu' && /^data:image\/jpeg/.test(r.a
 check(await d.locator('.side img.avatar, .mtop img.avatar').count() >= 1, 'my photo shows in the menu');
 // founder PDF
 const [dl] = await Promise.all([o.waitForEvent('download', { timeout: 20000 }), o.click('.pdfbar .cta')]);
-check(/^Brandstro-statistics-.*\.pdf$/.test(dl.suggestedFilename()), 'founder downloads the statistics PDF');
+check(/^Brandstro-founder-report-.*\.pdf$/.test(dl.suggestedFilename()) && await o.locator('.pdfbar input[type=date]').count() === 2, 'founder downloads the report PDF for a from–to date range');
 check((await rpc(h, 'owner_stats')).status >= 400, 'only the founder can get company statistics');
+
+// ---- upgrade 3: alerts, client deadline, urgent, R&D tasks, delete approval, risk, training, question editor, HR accounts
+const rest = (p, path) => p.evaluate(async ([path, API]) => {
+  const k = Object.keys(localStorage).find(k => k.includes('auth-token')); const s = JSON.parse(localStorage.getItem(k));
+  const r = await fetch(`${API}/rest/v1/${path}`, { headers: { apikey: 'x', authorization: 'Bearer ' + s.access_token } }); return r.json();
+}, [path, API]);
+async function openProject(p, name) {
+  await nav(p, 'Projects');
+  const arch = p.locator('.bar label:has-text("Archive") input'); if (!(await arch.isChecked())) await arch.check();
+  await p.fill('.bar input[type=search]', name); await p.waitForTimeout(400);
+  await p.locator(`.ditem:has-text("${name}"), .card.tap:has-text("${name}")`).first().click(); await p.waitForTimeout(900);
+}
+const pane = p => p.locator('.detailpane, #sheet').filter({ hasText: 'Details' }).first();
+const inDays = n => new Date(Date.now() + 19800000 + n * 86400000).toISOString().slice(0, 10);
+await c.reload(); await c.waitForSelector('.side'); await c.waitForTimeout(1200); await clearFx(c);
+check(await c.locator('.side .bell').count() === 1, 'alerts bell in the menu');
+await openProject(c, 'Moonbeam Bakery');
+await pane(c).locator('button.lnk:has-text("Set")').click(); await c.waitForTimeout(300);
+await c.locator('.detailpane input[type=date], #sheet input[type=date]').first().fill(inDays(10)); await c.locator('button.save:has-text("Save")').first().click(); await c.waitForTimeout(1300);
+check((await pane(c).innerText()).includes('Client deadline') && await pane(c).locator('.pill:has-text("Client deadline")').count() === 1, 'Client Manager sets the client deadline');
+await pane(c).locator('button.lnk:has-text("Change")').click(); await c.waitForTimeout(300);
+await c.locator('.detailpane input[type=date], #sheet input[type=date]').first().fill(inDays(12));
+check(await c.locator('button.save:has-text("Save")').first().isDisabled(), 'changing the deadline needs a reason');
+await c.locator('.detailpane input[type=text], #sheet input[type=text]').first().fill('Client asked for one more concept'); await c.locator('button.save:has-text("Save")').first().click(); await c.waitForTimeout(1300);
+check((await pane(c).innerText()).includes('Client asked for one more concept'), 'deadline change history shows the reason');
+await pane(c).locator('button:has-text("Mark urgent")').click(); await c.waitForTimeout(300);
+await c.locator('.detailpane textarea, #sheet textarea').first().fill('Shop opening Friday, board needed Thursday'); await c.locator('button.save:has-text("Mark urgent")').click(); await c.waitForTimeout(1300);
+check((await pane(c).innerText()).includes('URGENT'), 'Client Manager marks an emergency job urgent');
+await pane(c).locator('button:has-text("Give R&D task")').click(); await c.waitForTimeout(300);
+check((await c.locator('.detailpane select, #sheet select').first().innerText()).includes('Jeni'), 'R&D task form lists the R&D team');
+await c.locator('.detailpane input[type=text], #sheet input[type=text]').first().fill('10 name options in Tamil and English'); await c.locator('button.save:has-text("Give task")').click(); await c.waitForTimeout(1300);
+check(await pane(c).locator('.wi:has-text("10 name options")').count() === 1, 'Client Manager gives an R&D task');
+await shot(c, 'u3-crm-project');
+await openProject(c, 'Vel Textiles');
+await pane(c).locator('button:has-text("Ask to delete")').click(); await c.waitForTimeout(300);
+await c.locator('.detailpane textarea, #sheet textarea').first().fill('Duplicate entry of the same client'); await c.locator('button.save:has-text("Send request")').click(); await c.waitForTimeout(1300);
+check((await rpc(c, 'decide_delete', { p_id: 1, p_approve: true, p_note: '' })).status >= 400, 'Client Manager cannot approve a delete');
+await nav(c, 'Arena'); check((await c.innerText('body')).includes('Waiting for the Founder'), 'Client Manager sees the delete request waiting');
+// lead cannot make an R&D person the main designer
+const tp = (await rest(t, 'projects?select=id,client&client=eq.Harbor%20Cafe'))[0];
+check(!!tp && (await rpc(t, 'assign_designer', { pid: tp.id, p_designer: '00000000-0000-0000-0000-000000000013', p_lead: null, p_note: '' })).status >= 400, 'Team Lead cannot assign an R&D person as main designer');
+// the designer gets the urgent alert
+const sm2 = await login('smith', 1280, 900);
+check(await sm2.locator('.side .bell em').count() === 1, 'designer has unread alerts');
+await sm2.locator('.side .bell').click(); await sm2.waitForSelector('.nt-panel');
+check((await sm2.innerText('.nt-panel')).includes('URGENT: Moonbeam Bakery'), 'designer is alerted about the urgent job');
+await shot(sm2, 'u3-inbox');
+await sm2.locator('.nt-item:has-text("URGENT: Moonbeam")').first().click(); await sm2.waitForTimeout(1200);
+check(await sm2.locator('.nt-panel').count() === 0 && (await sm2.innerText('body')).includes('Shop opening Friday'), 'tapping an alert opens the project');
+await sm2.context().close();
+// R&D person does the task, Creative Head reviews it
+const je = await login('jeni', 390, 844);
+check((await je.innerText('body')).includes('My R&D tasks') && (await je.innerText('body')).includes('10 name options'), 'R&D person sees the task on Arena');
+await je.locator('.rcard button:has-text("Start")').click(); await je.waitForTimeout(1200);
+await je.locator('.rcard input[type=text]').fill('https://drive.google.com/x'); await je.locator('.rcard button:has-text("Send for review")').click(); await je.waitForTimeout(1300);
+check((await je.innerText('body')).includes('Waiting for the Creative Head'), 'R&D person sends the task for review');
+await shot(je, 'u3-rnd-phone');
+check(await noOverflow(je), 'R&D task card fits a phone');
+await je.context().close();
+await h.reload(); await h.waitForSelector('.side'); await h.waitForTimeout(1500); await nav(h, 'Arena');
+check((await h.innerText('body')).includes('R&D work to review'), 'Creative Head sees R&D work to review');
+await h.locator('.box .wi:has-text("10 name options") button:has-text("Accept")').click(); await h.waitForTimeout(1300);
+const wi = await rest(h, 'work_items?select=status');
+check(wi.length === 1 && wi[0].status === 'accepted', 'Creative Head accepts the R&D work');
+// weekly training
+check((await h.innerText('body')).includes('Weekly training'), 'Creative Head sees the weekly training card');
+await h.locator('button:has-text("Log this week")').click(); await h.waitForTimeout(300);
+await h.locator('.tr-form input[type=text]').first().fill('Grids in logo design'); await h.locator('.tr-form .chip2:has-text("Velu")').click();
+await h.locator('.tr-form button:has-text("Save training")').click(); await h.waitForTimeout(1300);
+check((await h.innerText('.tr-top')).includes('1 / 4') && (await h.innerText('body')).includes('Grids in logo design'), 'Creative Head logs the weekly training (1 / 4)');
+check((await h.innerText('body')).includes('Designers, interns and R&D'), 'Creative Head can set R&D / intern');
+check((await h.innerText('body')).includes('Projects at risk'), 'Creative Head sees projects at risk');
+await shot(h, 'u3-head-arena');
+// founder: approve the delete, risk list, restore
+await o.reload(); await o.waitForSelector('.side'); await o.waitForTimeout(1500); await nav(o, 'Arena');
+const ob = await o.innerText('body');
+check(ob.includes('Delete requests') && ob.includes('Duplicate entry of the same client'), 'founder sees the delete request with the reason');
+check(ob.includes('Projects at risk') && ob.includes('Weekly training'), 'founder sees risk and training');
+await shot(o, 'u3-owner-arena');
+await o.locator('.delreq button:has-text("Approve delete")').click(); await o.waitForTimeout(1500);
+const cv = await rest(c, 'projects?select=id&client=eq.Vel%20Textiles');
+check(Array.isArray(cv) && cv.length === 0, 'approved delete hides the project from the Client Manager');
+check((await rest(o, 'projects?select=archived_at&client=eq.Vel%20Textiles'))[0].archived_at !== null, 'the project is archived, not erased');
+await o.locator('.wi:has-text("Vel Textiles") button:has-text("Restore")').click(); await o.waitForTimeout(1300);
+check((await rest(c, 'projects?select=id&client=eq.Vel%20Textiles')).length === 1, 'founder restores the project');
+await nav(o, 'Projects'); check(await o.locator('.tile:has-text("At risk")').count() === 1, 'Projects page has an At risk tile');
+// discovery question editor
+await nav(c, 'Discovery'); await c.click('button:has-text("Edit questions")'); await c.waitForSelector('.qe-panel');
+await c.locator('.qe-q textarea').first().fill('In one sentence, what does your business do, and who is it for?');
+await c.locator('.qe-sec').first().locator('button.lnk:has-text("Add a question")').click();
+await c.locator('.qe-sec').first().locator('.qe-q textarea').last().fill('What budget is set aside for the launch?');
+await c.locator('.qe-panel input[placeholder^="e.g. Added"]').fill('Launch budget question');
+await shot(c, 'u3-qeditor');
+await c.click('.qe-panel button:has-text("Publish")'); await c.waitForTimeout(1500);
+const tpl = await rest(c, 'discovery_templates?select=version,sections');
+check(tpl.length === 1 && JSON.stringify(tpl[0].sections).includes('launch?') && tpl[0].sections[0].qs[0].id === 'b1', 'Client Manager publishes an edited question list (ids kept)');
+check((await rpc(t, 'discovery_template_publish', { p_sections: tpl[0].sections, p_note: '' })).status >= 400, 'Team Lead cannot edit the questions');
+// HR: accounts and a reminder to the founder
+await hr.click('.hr-seg button:has-text("Accounts")'); await hr.waitForTimeout(1200);
+check((await hr.innerText('body')).includes('Client payments received') && (await hr.innerText('body')).includes('Still to collect'), 'HR sees the company accounts');
+await shot(hr, 'u3-hr-accounts');
+await hr.click('.hr-seg button:has-text("Remind the Founder")'); await hr.waitForTimeout(400);
+await hr.locator('.box input[type=text]').first().fill('Sign the rent agreement renewal'); await hr.click('button:has-text("Send reminder")'); await hr.waitForTimeout(1200);
+await o.reload(); await o.waitForSelector('.side'); await o.waitForTimeout(1500); await nav(o, 'Arena');
+await o.locator('.side .bell').click(); await o.waitForSelector('.nt-panel');
+check((await o.innerText('.nt-panel')).includes('Sign the rent agreement renewal'), 'founder gets the HR reminder in alerts');
+await o.locator('.nt-panel .backbtn').click();
+check((await rpc(c, 'hr_accounts')).status >= 400, 'Client Manager cannot open the HR accounts');
+const c39 = await login('akhil', 390, 844); check(await noOverflow(c39), 'Client Manager Arena fits a phone'); await c39.context().close();
 
 // ---- sizes: no sideways scroll, menu drawer on small screens
 for (const w of [320, 375, 390, 768, 1024, 1280, 1440]) {

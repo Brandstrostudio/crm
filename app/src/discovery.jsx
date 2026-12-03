@@ -3,7 +3,8 @@ import * as api from './api.js';
 import * as L from './logic.js';
 import { makePdf } from './quotes.jsx';
 import { Icon } from './ui.jsx';
-import { sectionsFor, progress, openPoints, answered, OPEN_TAG, REACT_LABEL, STATUS_LABEL, isPackage } from './discovery.js';
+import { sectionsFor, progress, openPoints, answered, OPEN_TAG, REACT_LABEL, STATUS_LABEL, isPackage, latestVersion } from './discovery.js';
+const verOf = d => (d && d.started_at ? d.template_version : latestVersion());
 import { fmtDateDMY } from './quote.js';
 import { isActive } from './team.jsx';
 
@@ -13,8 +14,8 @@ const isLogoWork = s => /logo|brand/i.test(s || '');
 
 // ---------------------------------------------------------------- the one-page Brief Confirmation (facts only, no design direction)
 export function BriefDoc({ p, d }) {
-  const secs = sectionsFor(p.service), ans = d.answers || {}, reacts = (d.reactions || []).filter(r => r.r);
-  const open = openPoints(p.service, ans, d.reactions);
+  const secs = sectionsFor(p.service, verOf(d)), ans = d.answers || {}, reacts = (d.reactions || []).filter(r => r.r);
+  const open = openPoints(p.service, ans, d.reactions, verOf(d));
   const date = fmtDateDMY(String(d.ended_at || d.updated_at || new Date().toISOString()).slice(0, 10));
   const lab = { fontSize: 11, fontWeight: 700, color: '#777', letterSpacing: .5 };
   return (
@@ -87,15 +88,15 @@ export function DiscoveryView({ pid, projects, data, role, say, reload, act, onB
   const canEdit = role === 'owner' || role === 'crm';
   const [d, setD] = useState(() => ({
     meet_link: row ? row.meet_link : '', answers: row ? row.answers || {} : {}, reactions: row ? row.reactions || [] : [],
-    decision_maker: row ? row.decision_maker : '', status: row ? row.status : 'draft', ended_at: row && row.ended_at, updated_at: row && row.updated_at
+    decision_maker: row ? row.decision_maker : '', status: row ? row.status : 'draft', ended_at: row && row.ended_at, updated_at: row && row.updated_at, started_at: row && row.started_at, template_version: row ? row.template_version : null
   }));
   const [started, setStarted] = useState(!!row), [dirty, setDirty] = useState(false), [saveMsg, setSaveMsg] = useState('');
   const [openSec, setOpenSec] = useState(null), [pdfBusy, setPdfBusy] = useState(false), [confirmAsk, setConfirmAsk] = useState(false);
   const pdfRef = useRef(null), prevRef = useRef(null), innerRef = useRef(null), [scale, setScale] = useState(0.45), [innerH, setInnerH] = useState(1123), pre = useRef({ key: null, r: null }), [, tick] = useState(0);
   const dRef = useRef(d); dRef.current = d;
   const locked = d.status === 'confirmed' || !canEdit, calling = d.status === 'draft' && canEdit;
-  const secs = useMemo(() => p ? sectionsFor(p.service) : [], [p && p.service]);   // eslint-disable-line
-  const pr = p ? progress(p.service, d.answers, d.reactions) : { done: 0, total: 0 };
+  const secs = useMemo(() => p ? sectionsFor(p.service, verOf(d)) : [], [p && p.service, d && d.template_version, d && d.started_at]);   // eslint-disable-line
+  const pr = p ? progress(p.service, d.answers, d.reactions, verOf(d)) : { done: 0, total: 0 };
 
   const change = fn => { setD(x => ({ ...fn(x) })); setDirty(true); setSaveMsg(''); };
   const setAns = (id, patch) => change(x => ({ ...x, answers: { ...x.answers, [id]: { a: '', c: '', ...(x.answers[id] || {}), ...patch } } }));

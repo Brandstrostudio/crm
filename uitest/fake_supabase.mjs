@@ -56,10 +56,11 @@ if (process.env.STRESS) await db.query(`insert into leads(ext_key,received_at,na
   ('s2', now() - interval '4 hours','Averyveryveryveryveryveryveryverylongnamewithoutanyspacesatall','9876500012','Averyveryveryveryveryveryverylongbrandwithoutanyspaces','Averyveryveryveryveryveryveryverylongserviceword_withoutspaces_1234567890','x')`);
 // ARENA_DEMO=1: local demo data for the Arena screens (made-up people and work, never used on the live site)
 if (process.env.ARENA_DEMO) {
-  for (const [n, u, name, role, team] of [[9, 'smith', 'Smith', 'designer', 'Logo'], [10, 'giya', 'Giyafrin', 'designer', 'Logo'], [11, 'dinesh', 'Dinesh', 'designer', 'Packaging'], [12, 'liza', 'Liza', 'hr', '']]) {
+  for (const [n, u, name, role, team] of [[9, 'smith', 'Smith', 'designer', 'Logo'], [10, 'giya', 'Giyafrin', 'designer', 'Logo'], [11, 'dinesh', 'Dinesh', 'designer', 'Packaging'], [12, 'liza', 'Liza', 'hr', ''], [13, 'jeni', 'Jeni', 'designer', 'R&D']]) {
     await db.exec(`insert into auth.users values ('${id(n)}'); insert into profiles(id,username,name,role,team) values ('${id(n)}','${u}','${name}','${role}','${team}')`);
     users.set(`${u}@brandstro.team`, { id: id(n), password: 'pass1234' });
   }
+  await db.exec(`insert into staff_track(person, track) values ('${id(13)}', 'rnd'), ('${id(11)}', 'intern') on conflict (person) do nothing`);
   const demo = [['Moonbeam Bakery', 'Logo', 9, 5], ['Kovai Spices', 'Packaging', 11, 6], ['Harbor Cafe', 'Logo', 10, 5], ['Vel Textiles', 'Logo', 9, 5], ['Tamarind Foods', 'Packaging', 8, 6], ['Nila Jewels', 'Logo', 7, 5]];
   for (const [c, svc, des, lead] of demo) {
     i++;

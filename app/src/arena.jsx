@@ -7,6 +7,7 @@ import * as L from './logic.js';
 import { Icon, Field } from './ui.jsx';
 import { CheckinCards, TeamReportCard, RoleToday } from './work.jsx';
 import { OwnerLeadTiles, StatsPdfButton } from './owner.jsx';
+import { OpsToday } from './ops.jsx';
 import { confettiCannons, confettiRain, sparkBurst, fireworks, coinsTo, screenGlow, shake, bigFxOn, setBigFx } from './fx-engine.js';
 
 const pct = a => (a === null || a === undefined ? null : Math.round(Number(a) * 100));
@@ -301,8 +302,9 @@ export function ArenaView({ arena, role, profile, projects, data, act, say, setT
       {role === 'designer' && <CheckinCards profile={profile} projects={projects} act={act} openKey={openKey && openKey.startsWith('checkin:') ? openKey.slice(8) : null} onOpened={() => setOpenKey(null)} />}
       {role === 'lead' && <TeamReportCard act={act} openKey={openKey === 'teamreport' ? 1 : null} onOpened={() => setOpenKey(null)} />}
       {['crm', 'head', 'sales', 'owner'].includes(role) && <RoleToday role={role} projects={projects} data={data} setTab={setTab} setSheet={setSheet} act={act} />}
-      {role === 'owner' && <><OwnerToday setTab={setTab} /><h2>Leads and projects</h2><OwnerLeadTiles setTab={setTab} /><StatsPdfButton today={today} say={say} /></>}
-      {role === 'hr' && <div className="tiles wk-tiles"><button className="tile wk-tile" onClick={() => setTab('hr')}><div className="ic"><Icon n="clock" /></div><b>›</b><span>Today's attendance</span></button><button className="tile wk-tile" onClick={() => setTab('hr')}><div className="ic"><Icon n="rupee" /></div><b>›</b><span>Cash book & salaries</span></button></div>}
+      {role === 'owner' && <><OwnerToday setTab={setTab} /><h2>Leads and projects</h2><OwnerLeadTiles setTab={setTab} /><StatsPdfButton today={today} say={say} projects={projects} /></>}
+      <OpsToday role={role} profile={profile} projects={projects} data={data} act={act} setSheet={setSheet} today={today} />
+      {role === 'hr' && <div className="tiles wk-tiles"><button className="tile wk-tile" onClick={() => setTab('hr')}><div className="ic"><Icon n="clock" /></div><b>›</b><span>Today's attendance</span></button><button className="tile wk-tile" onClick={() => setTab('hr')}><div className="ic"><Icon n="rupee" /></div><b>›</b><span>Cash book & salaries</span></button><button className="tile wk-tile" onClick={() => setTab('hr')}><div className="ic"><Icon n="list" /></div><b>›</b><span>Accounts</span></button><button className="tile wk-tile" onClick={() => setTab('hr')}><div className="ic"><Icon n="bell" /></div><b>›</b><span>Remind the Founder</span></button></div>}
 
       {role !== 'owner' && !arena && <div className="box fine">Arena progress could not load. Your work above is not affected. <button className="lnk" onClick={reloadArena}>Try again</button></div>}
       {on && role !== 'owner' && <>

@@ -1,5 +1,6 @@
 // HR cum Admin: attendance (in / out from the WhatsApp messages), leave, office cash book, salaries and monthly payroll, holidays.
-// HR and the Owner only. Client project payments are not shown here (owner decision, 3 Dec 2026).
+// HR and the Owner only. HR works as the Founder's PA: since 4 Dec 2026 (owner decision) HR also sees the company accounts,
+// including client payments, and can send the Founder reminders.
 import React, { useEffect, useState, useCallback } from 'react';
 import * as api from './api.js';
 import * as L from './logic.js';
@@ -13,7 +14,7 @@ const hm = t => (t ? String(t).slice(0, 5) : '');
 
 export function HrView({ act, today }) {
   const [tab, setTab] = useState('att');
-  const T = [['att', 'Attendance'], ['leave', 'Leave'], ['cash', 'Cash book'], ['pay', 'Salaries'], ['set', 'Holidays & settings']];
+  const T = [['att', 'Attendance'], ['leave', 'Leave'], ['cash', 'Cash book'], ['pay', 'Salaries'], ['acc', 'Accounts'], ['remind', 'Remind the Founder'], ['set', 'Holidays & settings']];
   return (
     <div className="dash">
       <div className="ar-seg hr-seg" role="tablist">{T.map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}</div>
@@ -21,6 +22,8 @@ export function HrView({ act, today }) {
       {tab === 'leave' && <Leaves act={act} today={today} />}
       {tab === 'cash' && <Cash act={act} today={today} />}
       {tab === 'pay' && <Payroll act={act} today={today} />}
+      {tab === 'acc' && <Accounts today={today} />}
+      {tab === 'remind' && <RemindFounder act={act} today={today} />}
       {tab === 'set' && <HrSettings act={act} today={today} />}
     </div>
   );
@@ -194,4 +197,53 @@ function HrSettings({ act, today }) {
       <button className="btn save" onClick={() => act(() => api.hrSettingsSet(s), 'Rules saved')}>Save rules</button>
     </div>
   </>);
+}
+
+// ------------------------------------------------------------------ company accounts (any date range)
+function Accounts({ today }) {
+  const first = today.slice(0, 8) + '01';
+  const [from, setFrom] = useState(first), [to, setTo] = useState(today), [show, setShow] = useState('recv');
+  const [a, , err] = useLoad(() => api.hrAccounts(from, to), [from, to]);
+  const income = a ? Number(a.client_income) + Number(a.other_income) : 0, net = a ? income - Number(a.expenses) : 0;
+  const recvTotal = a ? a.receivables.reduce((t, r) => t + Number(r.balance), 0) : 0;
+  return (<>
+    <div className="wk-daybar">
+      <Field label="From"><input type="date" value={from} max={to} onChange={e => e.target.value && setFrom(e.target.value)} /></Field>
+      <Field label="To"><input type="date" value={to} min={from} max={today} onChange={e => e.target.value && setTo(e.target.value)} /></Field>
+    </div>
+    {err && <div className="warnbox">{err}</div>}
+    {a && <>
+      <div className="tiles wk-tiles">
+        <div className="tile wk-tile"><div className="ic"><Icon n="rupee" /></div><b>{L.inr(a.client_income)}</b><span>Client payments received</span></div>
+        <div className="tile wk-tile"><div className="ic"><Icon n="plus" /></div><b>{L.inr(a.other_income)}</b><span>Other cash in</span></div>
+        <div className="tile wk-tile urgent"><div className="ic"><Icon n="out" /></div><b>{L.inr(a.expenses)}</b><span>Expenses (salaries {L.inr(a.salaries)})</span></div>
+        <div className={'tile wk-tile' + (net < 0 ? ' urgent' : '')}><div className="ic"><Icon n="list" /></div><b>{L.inr(net)}</b><span>Money left (in − out)</span></div>
+        <div className="tile wk-tile"><div className="ic"><Icon n="clock" /></div><b>{L.inr(recvTotal)}</b><span>Still to collect from clients</span></div>
+      </div>
+      {Object.keys(a.expense_by_category).length > 0 && <div className="fine">Expenses: {Object.entries(a.expense_by_category).sort((x, y) => y[1] - x[1]).map(([k, v]) => `${k} ${L.inr(v)}`).join(' · ')}</div>}
+      <div className="ar-seg hr-seg">{[['recv', `To collect (${a.receivables.length})`], ['paid', `Payments received (${a.payments.length})`]].map(([k, l]) => <button key={k} className={show === k ? 'on' : ''} onClick={() => setShow(k)}>{l}</button>)}</div>
+      <div className="box">
+        {show === 'recv' && (!a.receivables.length ? <div className="fine">Nothing to collect.</div> : a.receivables.map(r => <div className="att" key={r.code}><div><b>{r.client}</b><small className="dim">{r.code} · {r.stage} · paid {L.inr(r.paid)} of {L.inr(r.total)}</small></div><b className="ar-neg">{L.inr(r.balance)}</b></div>))}
+        {show === 'paid' && (!a.payments.length ? <div className="fine">No client payments in these dates.</div> : a.payments.map((y, i) => <div className="att" key={i}><div><b>{y.client}</b><small className="dim">{y.code} · {y.kind} · {L.fmtDay(String(y.at).slice(0, 10))}</small></div><b className={y.kind === 'refund' ? 'ar-neg' : 'ar-pos'}>{L.inr(y.amount)}</b></div>))}
+      </div>
+      <div className="fine">Client payments come from what the Client Manager enters on each project. Other cash in and expenses come from the cash book.</div>
+    </>}
+  </>);
+}
+
+// ------------------------------------------------------------------ HR reminds the Founder (shows in the Founder's alerts)
+function RemindFounder({ act, today }) {
+  const [f, setF] = useState({ title: '', body: '', due: '' });
+  const send = async () => { if (await act(() => api.hrRemind(f.title.trim(), f.body.trim(), f.due || null), 'Reminder sent to the Founder')) setF({ title: '', body: '', due: '' }); };
+  return (
+    <div className="box">
+      <h3>Remind the Founder</h3>
+      <div className="fine">It goes to the Founder's alerts (bell) at once, and pops up on the phone or laptop if alerts are on.</div>
+      <Field label="Reminder"><input type="text" maxLength={150} value={f.title} onChange={e => setF({ ...f, title: e.target.value })} placeholder="e.g. Sign the rent agreement renewal" /></Field>
+      <Field label="Details (optional)"><textarea value={f.body} onChange={e => setF({ ...f, body: e.target.value })} /></Field>
+      <Field label="By (optional)"><input type="date" min={today} value={f.due} onChange={e => setF({ ...f, due: e.target.value })} /></Field>
+      <div className="chips">{['Pay rent', 'GST filing due', 'Salary day', 'Client meeting', 'Renew software'].map(x => <button key={x} type="button" className="chip2" onClick={() => setF({ ...f, title: x })}>{x}</button>)}</div>
+      <button className="btn save" disabled={f.title.trim().length < 3} onClick={send}>Send reminder</button>
+    </div>
+  );
 }

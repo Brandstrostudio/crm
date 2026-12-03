@@ -75,3 +75,28 @@ Owner decisions: monthly report amounts for **Creative Head only** (leads/design
 | HR cum Admin: attendance in/out (late marked), leave (also excuses check-ins), office cash in/out with categories and removal reasons, salaries, monthly payroll from attendance with adjustment and "Mark paid" (goes to cash book), holidays, rules | Added | `upgrade2.sql` HR section, `hr.jsx` |
 
 Tests: database 130/130, browser 87/87 (all roles: designer, both leads, Creative Head, Client Manager, Sales, HR, Founder), logic 51/51; legacy suites unchanged from the pre-upgrade baseline.
+
+## Phase 2 / upgrade 3 (4 Dec 2026) — built and tested locally, NOT live
+SQL: `supabase/upgrade3.sql` (run after `upgrade2.sql`). UI: `app/src/ops.jsx` plus small changes in App, sheets, arena, hr, owner, shell.
+
+| Ask from the founder | What was built |
+|---|---|
+| Edit discovery questions | Client Manager / Founder: Discovery → **Edit questions**. Edit text and help, MUST / IF TIME, add, remove (kept hidden so old answers still read), reorder, publish with a note. Each publish is a version; a call keeps the version it started with. |
+| Change the client deadline | Project → Client deadline **Set / Change**. A change needs a reason; history is kept; designer, Team Lead and Creative Head are alerted. |
+| Delete → founder approval | Client Manager: **Ask to delete** (reason). Founder sees it on Arena with the impact (payments, reports, history) and approves or rejects. Approved = archived, hidden from everyone else, never erased; Founder can **Restore**. |
+| Phone / desktop notifications | Bell in the menu with unread count and an inbox; tapping an alert opens the project. Alerts come from events (urgent, deadline, review accepted, meeting done, designer assigned, full payment, lead won, R&D, delete) and a scan every 15 minutes (late, client silent, payment due, no designer, reviews waiting, missing check-ins, founder morning digest). **Turn on phone / desktop alerts** shows a system pop-up while the CRM is open (also in a background tab). |
+| R&D / intern routing | Staff track per person (Designer / Intern / R&D) on the Team page (Founder) and Arena (Creative Head). Client Manager gives R&D tasks (research, naming, sketch, moodboard) from the project; R&D person starts and sends for review with a link; Creative Head / project Team Lead accepts or sends back; points on acceptance. The database stops Team Leads from making an R&D person the main designer and from using the other team's intern. |
+| Risk engine | Every project gets Low / Watch / High / Critical from visible rules (deadline 30, assignment 20, review/revision 20, client 15, payment 15; late > 2 days is at least High; urgent is at least High; missing data = Unknown). Each reason says who acts next. Shown on the project, as badges, an **At risk** tile on Projects, and a list on Arena for Founder, Client Manager, Creative Head and Team Leads. |
+| Emergency allotment | **Mark urgent** (Client Manager / Founder) with a required note; alerts the designer, Team Lead, Creative Head and Founder at once; Urgent tile on Projects. |
+| HR as the Founder's PA | HR & Admin → **Accounts** (any dates: client payments, other cash in, expenses, money left, still to collect, payments list) and **Remind the Founder** (goes to the Founder's alerts). Owner decision 4 Dec 2026: HR may see client payments. |
+| Creative Head weekly training | Arena card: log the training (date, title, topic, who attended). 50 points for running it (once a week), 10 for each attendee. Founder sees n / 4 this month; the reward is given personally. |
+| Founder PDF | **Download founder report** with From / To dates (quick: this month, last month, 3 months, this year): key numbers, "what to do next" suggestions worked out from the numbers, money (income, expenses by category, money left, to collect), projects, risk now, leads and conversion, team reporting, trainings, reviews, designers. |
+
+Tests: DB 173 checks (`uitest/arena_sql_test.mjs`), browser 121 checks (`uitest/arena_ui_test.mjs`, needs a fresh `ARENA_DEMO=1` fake server each run), logic 58, legacy Python suites unchanged (same old known failures).
+
+Honest limits:
+- Phone / desktop alerts work while the CRM is open in a tab. Alerts when the app is fully closed need web push (a service worker + push keys) — a later step.
+- The 15-minute scan uses Supabase `pg_cron`; if it is not enabled on the live project, the scan runs whenever someone opens the CRM (at most every 5 minutes).
+- "Money left" only counts expenses entered in the cash book.
+
+Go-live (needs the Founder's OK): backup → apply `upgrade1.sql`, `arena.sql`, `upgrade2.sql`, `upgrade3.sql` on live in one transaction → build and deploy → check `pg_cron` → set R&D / intern tracks.

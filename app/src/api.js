@@ -49,11 +49,17 @@ export async function loadAll(role) {
     money ? get(c.from('payments').select('project_id,amount,at,kind').limit(20000)) : [],
     leadsOk ? (async () => { const r = await c.from('leads').select('*', { count: 'exact' }).order('received_at', { ascending: false }).limit(1500); leadCount = r.count ?? null; return unwrap(r); })() : []
   ]);
-  const [checklist, extras] = await Promise.all([
+  const soft = q => get(q).catch(() => []);   // tables from newer SQL files: the app still opens if one is missing
+  const [checklist, extras, templates, workItems, tracks, deadlines] = await Promise.all([
     money ? get(c.from('client_checklist').select('*').limit(20000)) : [],
-    get(c.from('profile_extra').select('*').limit(500)).catch(() => [])
+    soft(c.from('profile_extra').select('*').limit(500)),
+    soft(c.from('discovery_templates').select('version,sections,note,published_at').order('version')),
+    role === 'sales' || role === 'hr' ? [] : soft(c.from('work_items').select('*').order('created_at', { ascending: false }).limit(2000)),
+    soft(c.from('staff_track').select('person,track')),
+    money ? soft(c.from('project_deadlines').select('*').order('at', { ascending: false }).limit(3000)) : []
   ]);
-  return { stages, profiles, projects, feedback, totals, payments, leads, leadCount, reports: reports.map(r => ({ ...r, day: String(r.day).slice(0, 10) })), briefs, discovery, checklist,
+  return { stages, profiles, projects, feedback, totals, payments, leads, leadCount, reports: reports.map(r => ({ ...r, day: String(r.day).slice(0, 10) })), briefs, discovery, checklist, templates, workItems, deadlines,
+    tracks: Object.fromEntries((tracks || []).map(x => [x.person, x.track])),
     avatars: Object.fromEntries((extras || []).map(x => [x.person, x.avatar])) };
 }
 // Cheap check (no rows, just the number) used every minute to notice new leads.
@@ -156,3 +162,22 @@ export const hrPayrollPay = (id, mode) => rpc('hr_payroll_pay', { p_id: id, p_mo
 export const hrCashAdd = (day, dir, cat, amount, mode, note) => rpc('hr_cash_add', { p_day: day, p_direction: dir, p_category: cat, p_amount: Number(amount), p_mode: mode || 'cash', p_note: note || '' });
 export const hrCashRemove = (id, reason) => rpc('hr_cash_remove', { p_id: id, p_reason: reason });
 export const hrCash = month => rpc('hr_cash_list', { p_month: month || null });
+
+// ---------- upgrade 3: notifications, deadlines, urgent, delete approval, R&D tasks, training, question editor, HR accounts
+export const myNotifications = limit => rpc('my_notifications', { p_limit: limit || 40 });
+export const notificationsRead = ids => rpc('notifications_read', { p_ids: ids && ids.length ? ids : null });
+export const setClientDeadline = (id, date, reason) => rpc('set_client_deadline', { pid: id, p_date: date, p_reason: reason || '' });
+export const setUrgent = (id, on, note) => rpc('set_urgent', { pid: id, p_on: !!on, p_note: note || '' });
+export const requestDelete = (id, reason) => rpc('request_delete', { pid: id, p_reason: reason });
+export const decideDelete = (id, approve, note) => rpc('decide_delete', { p_id: id, p_approve: !!approve, p_note: note || '' });
+export const restoreProject = id => rpc('restore_project', { pid: id });
+export const deleteRequests = () => rpc('delete_requests_list', {});
+export const rndAssign = (id, a) => rpc('rnd_assign', { pid: id, p_kind: a.kind, p_title: a.title, p_assignee: a.assignee, p_due: a.due || null, p_complexity: a.complexity || 'standard', p_note: a.note || '' });
+export const workItemUpdate = (id, status, note, output) => rpc('work_item_update', { p_id: id, p_status: status, p_note: note || '', p_output: output || '' });
+export const workItemReview = (id, accept, note) => rpc('work_item_review', { p_id: id, p_accept: !!accept, p_note: note || '' });
+export const setStaffTrack = (person, track) => rpc('set_staff_track', { p_person: person, p_track: track });
+export const logTraining = (day, title, topic, attendees, notes) => rpc('log_training', { p_day: day, p_title: title, p_topic: topic || '', p_attendees: attendees || [], p_notes: notes || '' });
+export const trainings = from => rpc('trainings_list', { p_from: from || null });
+export const publishQuestions = (sections, note) => rpc('discovery_template_publish', { p_sections: sections, p_note: note || '' });
+export const hrAccounts = (from, to) => rpc('hr_accounts', { p_from: from || null, p_to: to || null });
+export const hrRemind = (title, body, due) => rpc('hr_remind', { p_title: title, p_body: body || '', p_due: due || null });

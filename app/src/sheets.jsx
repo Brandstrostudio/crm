@@ -5,6 +5,7 @@ import * as L from './logic.js';
 import { Field } from './ui.jsx';
 import { AssignForm, WORK_STATUS, isActive } from './team.jsx';
 import { ChecklistBox } from './crm.jsx';
+import { ProjectOpsBox, ProjectFlags, DeadlineForm, UrgentForm, DeleteForm, RndForm } from './ops.jsx';
 
 const fmtAt = iso => { const d = new Date(new Date(iso).getTime() + 19800000); return `${L.fmtDay(L.daysToYmd(Math.floor(d.getTime() / L.DAY_MS)))}, ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`; };
 const num = v => { const n = Number(String(v).replace(/[, ]/g, '')); return Number.isFinite(n) ? n : NaN; };
@@ -34,6 +35,10 @@ export function ProjectSheet({ id, projects, data, role, money, act, today, onCl
     {mode === 'assign' && <div><h3>{p.designer_id ? 'Change designer' : 'Assign designer'}</h3><div className="sub">{p.client}</div><AssignForm p={p} data={data} projects={projects} role={role} act={act} onDone={() => { reloadDetail(); setMode('view'); }} /></div>}
     {mode === 'brief' && <BriefForm p={p} run={run} />}
     {mode === 'meeting' && <MeetingForm p={p} run={run} />}
+    {mode === 'deadline' && <DeadlineForm p={p} run={run} />}
+    {mode === 'urgent' && <UrgentForm p={p} run={run} />}
+    {mode === 'delete' && <DeleteForm p={p} run={run} />}
+    {mode === 'rnd' && <RndForm p={p} data={data} run={run} />}
   </div>;
 
   const phone = L.normalizePhone(p.phone);
@@ -42,12 +47,14 @@ export function ProjectSheet({ id, projects, data, role, money, act, today, onCl
       <h3>{p.client}</h3>
       <div className="sub">{p.brand ? p.brand + ' · ' : ''}{p.service} · {p.code}</div>
       <div className={'status ' + s.state}>{s.stageName}: {s.label}</div>
+      {(p.urgent || p.due_date || (p.risk && ['High', 'Critical'].includes(p.risk.band))) && <div className="pills"><ProjectFlags p={p} today={today} /></div>}
       <div className="seg">{data.stages.filter(x => x.owner !== 'Off' && x.key !== 'closed').map(x => <i key={x.key} className={x.key === p.stage ? 'c ' + s.state : (x.pos < data.stages.find(y => y.key === p.stage).pos ? 'd' : '')} />)}</div>
 
       {money && <div className="moneyrow"><div><b>{L.inr(p.total)}</b><span>Total</span></div><div><b>{L.inr(p.paid)}</b><span>Paid</span></div><div className={p.balance > 0 ? 'due' : ''}><b>{L.inr(p.balance)}</b><span>Balance</span></div></div>}
       {p.service && p.category === 'logo' && <div className="sum"><div><b>{p.rev.concepts} / {L.LOGO_LIMITS.concept}</b><span>Concepts</span></div><div><b>{p.rev.corrections} / {L.LOGO_LIMITS.correction}</b><span>Corrections</span></div><div><b>Day {s.day}</b><span>of {s.finalDue}</span></div></div>}
       {p.rev.over && <div className="warnbox">Over the included revision limit. Agree extra work with the client before doing more.</div>}
 
+      <ProjectOpsBox p={p} data={data} role={role} profile={profile} setMode={setMode} act={act} />
       <div className="lbl">Details</div>
       <div className="inforow"><span>Started (Day 1)</span><span>{L.fmtDay(p.start_date)}</span></div>
       <div className="inforow"><span>Designer</span><span>{p.designerName || 'Not set'}</span></div>
@@ -202,6 +209,7 @@ export function AddProjectSheet({ lead, data, today, act, onClose }) {
       {adv > total && f.total !== '' && <div className="warnbox">Advance is more than the total.</div>}
       <Field label="Start date (Day 1)"><input type="date" value={f.start} onChange={set('start')} /></Field>
       <Field label="Team lead"><select value={leadId} onChange={set('lead')}><option value="">Not set</option>{leads.map(x => <option key={x.id} value={x.id}>{x.name} ({x.team})</option>)}</select></Field>
+      {f.service === 'Other' && <div className="fine">Name selection, research or sketch-only work: after saving, open the project and tap "Give R&D task".</div>}
       <Field label="Designer (optional)"><select value={f.designer} onChange={set('designer')}><option value="">Not set</option>{designers.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></Field>
       <button className="btn save" disabled={bad || busy} onClick={save}>{busy ? 'Saving...' : 'Add project'}</button>
     </div>

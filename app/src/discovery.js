@@ -38,18 +38,24 @@ export const SECTIONS = [
 ];
 
 export const isPackage = service => /brand\s*identity|identity\s*package/i.test(service || '');
-export const sectionsFor = service => SECTIONS.filter(s => !s.pkg || isPackage(service));
+// Edited question lists are stored as versions (discovery_templates). A call keeps the version it started with;
+// calls from before editing existed (version null) use the built-in guide above.
+let TPL = {}, LATEST = null;
+export function setTemplates(rows) { TPL = {}; (rows || []).forEach(r => { TPL[r.version] = r.sections; }); LATEST = rows && rows.length ? Math.max(...rows.map(r => r.version)) : null; }
+export const latestVersion = () => LATEST;
+export const sectionsOf = v => (v != null && TPL[v] ? TPL[v] : SECTIONS);
+export const sectionsFor = (service, v) => sectionsOf(v).filter(s => !s.pkg || isPackage(service)).map(s => ({ ...s, qs: (s.qs || []).filter(q => !q.off) }));
 export const OPEN_TAG = '[CLIENT INPUT REQUIRED]';
 
 // An answer is { a: 'text', c: 'stated' | 'unknown' | '' } (stated = a claim we cannot verify)
 export const answered = x => !!x && (x.c === 'unknown' || (x.a || '').trim().length > 0);
-export function progress(service, answers, reactions) {
-  const must = sectionsFor(service).flatMap(s => s.qs).filter(q => q.k === 'must');
+export function progress(service, answers, reactions, v) {
+  const must = sectionsFor(service, v).flatMap(s => s.qs).filter(q => q.k === 'must');
   const done = must.filter(q => q.react ? (reactions || []).filter(r => r.r).length >= 3 : answered(answers[q.id])).length;
   return { done, total: must.length };
 }
-export function openPoints(service, answers, reactions) {
-  return sectionsFor(service).flatMap(s => s.qs).filter(q => (q.k === 'must' || q.k === 'pkg') && (q.react ? (reactions || []).filter(r => r.r).length < 3 : !(answers[q.id] && (answers[q.id].a || '').trim()))).map(q => q.t);
+export function openPoints(service, answers, reactions, v) {
+  return sectionsFor(service, v).flatMap(s => s.qs).filter(q => (q.k === 'must' || q.k === 'pkg') && (q.react ? (reactions || []).filter(r => r.r).length < 3 : !(answers[q.id] && (answers[q.id].a || '').trim()))).map(q => q.t);
 }
 export const REACT_LABEL = { like: 'Like', neutral: 'Neutral', dislike: 'Dislike' };
 

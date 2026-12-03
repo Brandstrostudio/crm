@@ -65,4 +65,17 @@ eq(L.weekStart('2026-12-03'), '2026-11-30', 'week starts Monday'); eq(L.weekStar
   eq(L.crmReminders([{ ...p, start_date: '2026-09-01' }], [], today).length, 0, 'old imported projects: no welcome/agreement reminders');
   eq(L.crmReminders([p, { ...p, id: 'b', client: 'B', start_date: '2026-12-10', stage_since: '2026-12-10' }], [], today).map(r => r.project.client)[0], 'A', 'most overdue first');
 }
+// Project risk
+{
+  const today = '2026-12-10', st = (state, extra = {}) => ({ state, over: 0, waited: 0, stageName: 'Concepts', owner: 'Team', ...extra });
+  const base = { id: 'p', start_date: '2026-12-01', stage: 'concepts', meeting_at: 'x', designer_id: 'd', balance: 0, rev: { over: false, atLimit: false } };
+  eq(L.riskOf({ ...base, st: st('ok') }, { today }).band, 'Low', 'on track = Low');
+  const late = L.riskOf({ ...base, st: st('late', { over: 4 }) }, { today });
+  eq([late.band, late.reasons[0].text.startsWith('4 days late')], ['High', true], 'late 4 days = High, explained');
+  eq(L.riskOf({ ...base, due_date: '2026-12-08', st: st('late', { over: 4 }) }, { today }).band, 'Critical', 'late and client deadline passed = Critical');
+  eq(L.riskOf({ ...base, designer_id: null, st: st('ok') }, { today }).reasons[0].next, 'Assign a designer', 'unassigned -> assign');
+  eq(L.riskOf({ ...base, stage: 'payment', balance: 5000, st: st('silent', { over: 3, waited: 5 }) }, { today, money: true }).score > L.riskOf({ ...base, stage: 'payment', balance: 5000, st: st('silent', { over: 3, waited: 5 }) }, { today }).score - 100, true, 'payment factor only with money');
+  eq(L.riskOf({ ...base, start_date: null, st: st('ok') }, { today }).band, 'Unknown', 'missing data = Unknown, not Low');
+  eq(L.riskOf({ ...base, st: st('done') }, { today }).score, 0, 'delivered = no risk');
+}
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

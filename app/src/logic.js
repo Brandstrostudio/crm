@@ -218,3 +218,49 @@ export function crmReminders(projects, rows, today) {
   });
   return out.sort((a, b) => b.step.late - a.step.late || String(a.project.client).localeCompare(b.project.client));
 }
+
+// ---------- Project risk: explainable rules, not a prediction ----------
+// Five factors (weights 30/20/20/15/15), each 0..1, score 0..100 over the factors we have data for.
+// A milestone already late more than 2 days is at least High (75 = Critical when the client deadline also passed).
+export const RISK_BANDS = [[75, 'Critical'], [50, 'High'], [25, 'Watch'], [0, 'Low']];
+export function riskOf(p, ctx = {}) {
+  const today = ctx.today || todayIST();
+  if (!p.start_date || !p.st) return { score: null, band: 'Unknown', reasons: [{ text: 'Start date missing', kind: 'data' }] };
+  if (['done', 'off'].includes(p.st.state)) return { score: 0, band: 'Low', reasons: [] };
+  const R = [], add = (w, f, text, kind, who, next) => { if (f > 0) R.push({ w, f, text, kind, who, next }); return w * f; };
+  let num = 0, den = 0;
+  // 1 deadline pressure (30)
+  den += 30;
+  const dueLeft = p.due_date ? ymdToDays(p.due_date) - ymdToDays(today) : null;
+  if (p.st.state === 'late') num += add(30, 1, `${p.st.over} day${p.st.over > 1 ? 's' : ''} late (${p.st.stageName})`, 'internal', 'Team lead', 'Check with the designer and agree a new day today');
+  else if (dueLeft !== null && dueLeft < 0) num += add(30, 1, `Client deadline passed ${-dueLeft} day${dueLeft < -1 ? 's' : ''} ago`, 'internal', 'Client Manager', 'Tell the client the new date and push the team');
+  else if (dueLeft !== null && dueLeft <= 2 && ['brief', 'direction', 'concepts'].includes(p.stage)) num += add(30, 0.7, `Client deadline in ${dueLeft} day${dueLeft === 1 ? '' : 's'} but still in ${p.st.stageName}`, 'internal', 'Creative Head', 'Re-plan the work or agree a new date with the client');
+  else if (p.st.state === 'due') num += add(30, 0.4, `${p.st.stageName} due today`, 'internal', 'Designer', 'Finish and send for review today');
+  // 2 assignment / dependency (20)
+  den += 20;
+  const rnd = (ctx.workItems || []).filter(w => w.project_id === p.id && !['accepted'].includes(w.status));
+  const rndLate = rnd.filter(w => w.due_date && w.due_date < today);
+  if (p.meeting_at && !p.designer_id && !['payment'].includes(p.stage)) num += add(20, 1, 'No designer assigned', 'dependency', 'Creative Head', 'Assign a designer');
+  else if (rndLate.length) num += add(20, 0.8, `R&D task overdue (${rndLate[0].kind})`, 'dependency', 'Client Manager', 'Chase the R&D task or re-plan');
+  else if (!p.meeting_at) num += add(20, 0.3, 'Discovery call not done yet', 'dependency', 'Client Manager', 'Book the discovery call');
+  // 3 review / revision pressure (20)
+  den += 20;
+  if (p.rev && p.rev.over) num += add(20, 1, 'Over the included corrections', 'client', 'Client Manager', 'Agree extra corrections (and price) with the client');
+  else if (p.rev && p.rev.atLimit) num += add(20, 0.6, 'At the included corrections limit', 'client', 'Client Manager', 'Tell the client this is the last included round');
+  else if ((ctx.waitingReviews || []).some(r => r.project_id === p.id)) num += add(20, 0.5, 'Work waiting for internal review', 'internal', 'Team lead', 'Review it today');
+  // 4 client dependency (15)
+  den += 15;
+  if (p.st.state === 'silent') num += add(15, p.st.over >= 3 ? 1 : 0.7, `Client silent ${p.st.waited} days`, 'client', 'Client Manager', 'Call the client today');
+  // 5 delivery / payment readiness (15) — only where the money is known
+  if (ctx.money) {
+    den += 15;
+    if (p.stage === 'payment' && p.balance > 0 && p.st.waited > 2) num += add(15, 1, 'Final payment pending', 'client', 'Client Manager', 'Send the balance reminder');
+  }
+  let score = Math.round(100 * num / den);
+  if (p.st.state === 'late' && p.st.over > 2) score = Math.max(score, dueLeft !== null && dueLeft < 0 ? 75 : 50);
+  if (p.urgent) score = Math.max(score, 50);
+  const band = RISK_BANDS.find(b => score >= b[0])[1];
+  R.sort((a, b) => b.w * b.f - a.w * a.f);
+  if (p.urgent) R.unshift({ text: 'Marked urgent' + (p.urgent_note ? ': ' + p.urgent_note : ''), kind: 'client', who: 'Client Manager', next: 'Handle today' });
+  return { score, band, reasons: R.map(({ text, kind, who, next }) => ({ text, kind, who, next })) };
+}

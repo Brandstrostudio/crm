@@ -3,6 +3,7 @@ import * as api from './api.js';
 import * as L from './logic.js';
 import { Icon, Field } from './ui.jsx';
 import { ReviewQueue } from './arena.jsx';
+import { MyRndTasks } from './ops.jsx';
 
 export const WORK_STATUS = { working: 'Working on it', review: 'Sent for review', done: 'Completed', blocked: 'Stuck', waiting: 'Waiting for client' };
 const teamOf = p => (p.category === 'logo' ? 'Logo' : null);
@@ -111,7 +112,8 @@ export function MyDay({ profile, data, projects, today, act, arena }) {
         <div className="kpi"><div className="ic"><Icon n="doc" /></div><span className="kl">Reported today</span><b>{done} / {mine.length}</b></div>
         <div className="kpi"><div className="ic"><Icon n="clock" /></div><span className="kl">Days reported this week</span><b>{week} / 7</b></div>
       </div>
-      {!mine.length && <div className="empty">No project is assigned to you right now. Your team lead will assign work.</div>}
+      <MyRndTasks data={data} profile={profile} projects={projects} act={act} />
+      {!mine.length && !(data.workItems || []).some(w => w.assignee === profile.id && w.status !== 'accepted') && <div className="empty">No project is assigned to you right now. Your team lead will assign work.</div>}
       {mine.length > 0 && <h2>Today's report</h2>}
       <div className="reports">{mine.map(p => <ReportCard key={p.id} p={p} existing={mineRep.get(p.id)} history={data.reports.filter(r => r.project_id === p.id && r.who === profile.id && r.day !== today).slice(0, 2)} act={act}
         review={arena && arena.enabled ? (arena.my_reviews || []).find(v => v.project_id === p.id && v.stage === p.stage) : null} minNote={arena && arena.enabled ? Number(arena.min_note) || 0 : 0} />)}</div>

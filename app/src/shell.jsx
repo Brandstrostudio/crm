@@ -6,7 +6,7 @@ import { Avatar } from './profile.jsx';
 export const NAV_ICON = { monthly: 'star', arena: 'trophy', home: 'list', discovery: 'phone', projects: 'doc', leads: 'chat', quotes: 'rupee', assign: 'users', reports: 'note', team: 'users', today: 'clock', sales: 'star', hr: 'users' };
 const initials = s => (String(s || '?').trim().split(/\s+/).slice(0, 2).map(w => Array.from(w)[0] || '').join('') || '?').toUpperCase();
 
-export function Shell({ tabs, tab, setTab, name, title, avatar, onProfile, badges = {}, onRefresh, onSignOut, children }) {
+export function Shell({ tabs, tab, setTab, name, title, avatar, onProfile, badges = {}, bell, onRefresh, onSignOut, children }) {
   const [open, setOpen] = useState(false);
   const [mini, setMini] = useState(() => { try { return localStorage.getItem('nav_mini') === '1'; } catch (e) { return false; } });
   const firstLink = useRef(null);
@@ -37,6 +37,7 @@ export function Shell({ tabs, tab, setTab, name, title, avatar, onProfile, badge
             <span className="side-who"><b>{name}</b><small>{title}</small></span>
           </button>
           <div className="side-tools">
+            {bell}
             <button className="round" aria-label="Refresh" title="Refresh" onClick={onRefresh}><Icon n="refresh" /></button>
             <button className="round" aria-label="Sign out" title="Sign out" onClick={onSignOut}><Icon n="out" /></button>
           </div>
@@ -48,6 +49,7 @@ export function Shell({ tabs, tab, setTab, name, title, avatar, onProfile, badge
           <button className="round" aria-label="Open menu" aria-expanded={open} onClick={() => setOpen(true)}><Icon n="menu" /></button>
           <img className="mtop-mark" src="./mark.png" alt="Brandstro" />
           <span className="mtop-title">{(tabs.find(t => t[0] === tab) || [])[1] || ''}</span>
+          {bell}
           <button className="side-whobtn" onClick={onProfile} aria-label="My profile"><Avatar name={name} src={avatar} size={36} /></button>
         </header>
         {children}
