@@ -598,7 +598,7 @@ begin
   if app_role() is null then raise exception 'Not allowed'; end if;
   select * into s from arena_settings where id = 1;
   if not s.enabled then return jsonb_build_object('enabled', false); end if;
-  select coalesce(jsonb_agg(jsonb_build_object('displayName', r.display, 'rank', r.rank, 'leaguePoints', r.score) order by r.rank, r.display), '[]'::jsonb)
+  select coalesce(jsonb_agg(jsonb_build_object('displayName', r.display, 'rank', r.rank, 'leaguePoints', r.score, 'avatar', (select x.avatar from profile_extra x where x.person = r.person)) order by r.rank, r.display), '[]'::jsonb)
     into rows
   from arena_ranked(wk) r where r.rank is not null;
   fin := exists (select 1 from arena_weeks w where w.week = wk);

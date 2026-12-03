@@ -6,7 +6,7 @@ import { PGlite } from '../node_modules/@electric-sql/pglite/dist/index.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const sql = f => fs.readFileSync(path.join(here, '..', f), 'utf8');
-export const FILES = ['supabase/schema.sql', 'supabase/phase2.sql', 'backup/backup.sql', 'supabase/phase3.sql', 'supabase/phase4.sql', 'supabase/phase5.sql', 'supabase/upgrade1.sql', 'supabase/arena.sql'];
+export const FILES = ['supabase/schema.sql', 'supabase/phase2.sql', 'backup/backup.sql', 'supabase/phase3.sql', 'supabase/phase4.sql', 'supabase/phase5.sql', 'supabase/upgrade1.sql', 'supabase/arena.sql', 'supabase/upgrade2.sql'];
 
 export async function freshDb({ arenaTwice = true } = {}) {
   const db = new PGlite();
@@ -18,7 +18,7 @@ export async function freshDb({ arenaTwice = true } = {}) {
     alter default privileges in schema public grant all on tables to anon, authenticated;
     alter default privileges in schema public grant all on functions to anon, authenticated, public;`);
   for (const f of FILES) await db.exec(sql(f));
-  if (arenaTwice) await db.exec(sql('supabase/arena.sql'));
+  if (arenaTwice) { await db.exec(sql('supabase/arena.sql')); await db.exec(sql('supabase/upgrade2.sql')); }
   return db;
 }
 

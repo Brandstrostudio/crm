@@ -19,7 +19,7 @@ await db.exec(`
   grant usage on schema public to anon, authenticated; grant usage on schema auth to anon, authenticated;
   alter default privileges in schema public grant all on tables to anon, authenticated;
   alter default privileges in schema public grant all on functions to anon, authenticated, public;`);
-await db.exec(fs.readFileSync('../supabase/schema.sql', 'utf8')); await db.exec(fs.readFileSync('../supabase/phase2.sql', 'utf8')); await db.exec(fs.readFileSync('../backup/backup.sql', 'utf8')); await db.exec(fs.readFileSync('../supabase/phase3.sql', 'utf8')); await db.exec(fs.readFileSync('../supabase/phase4.sql', 'utf8')); await db.exec(fs.readFileSync('../supabase/phase5.sql', 'utf8')); await db.exec(fs.readFileSync('../supabase/upgrade1.sql', 'utf8')); await db.exec(fs.readFileSync('../supabase/arena.sql', 'utf8'));
+await db.exec(fs.readFileSync('../supabase/schema.sql', 'utf8')); await db.exec(fs.readFileSync('../supabase/phase2.sql', 'utf8')); await db.exec(fs.readFileSync('../backup/backup.sql', 'utf8')); await db.exec(fs.readFileSync('../supabase/phase3.sql', 'utf8')); await db.exec(fs.readFileSync('../supabase/phase4.sql', 'utf8')); await db.exec(fs.readFileSync('../supabase/phase5.sql', 'utf8')); await db.exec(fs.readFileSync('../supabase/upgrade1.sql', 'utf8')); await db.exec(fs.readFileSync('../supabase/arena.sql', 'utf8')); await db.exec(fs.readFileSync('../supabase/upgrade2.sql', 'utf8'));
 for (const [n, u, name, role, team] of PEOPLE) {
   await db.exec(`insert into auth.users values ('${id(n)}'); insert into profiles(id,username,name,role,team) values ('${id(n)}','${u}','${name}','${role}','${team}')`);
   users.set(`${u}@brandstro.team`, { id: id(n), password: 'pass1234' });
@@ -84,7 +84,7 @@ if (process.env.ARENA_DEMO) {
 const jwt = uid => `fake.${uid}`;
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': '*' };
 const send = (res, code, body) => { res.writeHead(code, { ...cors, 'Content-Type': 'application/json' }); res.end(body === undefined ? '' : JSON.stringify(body)); };
-const TABLES = new Set(['profiles', 'stages', 'leads', 'lead_events', 'projects', 'project_money', 'payments', 'project_log', 'feedback', 'work_reports', 'price_list', 'quote_settings', 'quotes', 'discovery']);
+const TABLES = new Set(['client_checklist', 'profile_extra', 'profiles', 'stages', 'leads', 'lead_events', 'projects', 'project_money', 'payments', 'project_log', 'feedback', 'work_reports', 'price_list', 'quote_settings', 'quotes', 'discovery']);
 const lit = v => v === null || v === undefined ? 'null' : typeof v === 'number' || typeof v === 'boolean' ? String(v) : typeof v === 'object' ? `'${JSON.stringify(v).replace(/'/g, "''")}'::jsonb` : `'${String(v).replace(/'/g, "''")}'`;
 const ident = s => { if (!/^[a-z_][a-z0-9_]*$/.test(s)) throw new Error('bad identifier ' + s); return s; };
 const sessionFor = (email, u) => ({ access_token: jwt(u.id), token_type: 'bearer', expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600, refresh_token: 'r' + u.id,

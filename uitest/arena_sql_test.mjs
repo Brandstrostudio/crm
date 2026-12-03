@@ -115,7 +115,7 @@ const both = async (db, n, days) => { for (const d of days) { await checkin(db, 
   check(board.final === true, 'past week is final');
   check(JSON.stringify(board.rows.map(r => [r.displayName, r.rank])) === JSON.stringify([['Ajay', 1], ['Velu', 1], ['Smith', 3]]), `ties share rank 1, next is 3 (got ${JSON.stringify(board.rows)})`);
   check(!names.includes('Giyafrin') && !names.includes('Jeni') && !names.includes('Test'), 'provisional, opted-out and excluded people are not on the board');
-  check(board.rows.every(r => JSON.stringify(Object.keys(r).sort()) === '["displayName","leaguePoints","rank"]'), 'board rows carry ONLY displayName, rank, leaguePoints');
+  check(board.rows.every(r => JSON.stringify(Object.keys(r).sort()) === '["avatar","displayName","leaguePoints","rank"]'), 'board rows carry ONLY displayName, photo, rank, leaguePoints');
   check(JSON.stringify(Object.keys(board).sort()) === '["computed_at","enabled","final","rows","week_end","week_start"]', 'board has no other top-level data');
   const teams = await call(db, 4, 'arena_team_board', { p_week: W });
   const logo = teams.teams.find(t => t.team === 'Logo'), pack = teams.teams.find(t => t.team === 'Packaging');
@@ -273,6 +273,53 @@ const both = async (db, n, days) => { for (const d of days) { await checkin(db, 
   check(await fails_(asUser(db, uid(2), tx => tx.query('select * from team_reports'))), 'the Client Manager cannot read the table directly either');
   check(await fails_(call(db, 7, 'team_reports_list', {}), /Not allowed/), 'designers cannot read team reports');
   check(await fails_(call(db, 2, 'work_settings_set', { p: { am_due: '09:00' } }), /Owner/), 'only the Owner changes report times');
+
+  // ---- upgrade 2: client checklist, profile, monthly report, founder stats, HR
+  await call(db, 2, 'checklist_mark', { pid: p4, p_step: 'agreement', p_done: true, p_note: 'Sent on WhatsApp' });
+  check((await one(db, `select count(*)::int n from client_checklist where project_id = $1 and step = 'agreement'`, [p4])).n === 1, 'Client Manager ticks "Agreement shared"');
+  check((await one(db, `select count(*)::int n from project_log where project_id = $1 and note like 'Checklist: Agreement shared%'`, [p4])).n === 1, 'the tick goes to the project history');
+  check(await fails_(call(db, 7, 'checklist_mark', { pid: p4, p_step: 'agreement', p_done: true })), 'a designer cannot tick the client checklist');
+  check(await fails_(asUser(db, uid(7), tx => tx.query('select * from client_checklist')).then(r => { if (!r.rows.length) throw new Error('none'); })), 'designers do not see the checklist');
+  check(await fails_(call(db, 9, 'set_my_profile', { p_name: 'X' }), /2 to 40/), 'name must be 2-40 letters');
+  check(await fails_(call(db, 9, 'set_my_profile', { p_name: null, p_avatar: 'javascript:alert(1)' }), /JPG/), 'only real image data is accepted');
+  await call(db, 9, 'set_my_profile', { p_name: 'Smith K', p_avatar: 'data:image/jpeg;base64,AAAA' });
+  check((await one(db, `select name from profiles where id = $1`, [uid(9)])).name === 'Smith K', 'own name updated');
+  await call(db, 2, 'move_stage', { pid: p4, p_stage: 'closed' });
+  const p4code = (await one(db, 'select code from projects where id = $1', [p4])).code;
+  const mr = await call(db, 4, 'monthly_report', {});
+  check(mr.money === true && mr.completed.some(x => x.code === p4code && x.value === 8000 && x.status === 'Paid'), 'Creative Head monthly report: completed project with value and Paid');
+  const mrl = await call(db, 5, 'monthly_report', {});
+  check(mrl.money === false && mrl.completed.every(x => x.value === null && x.paid === null) && JSON.stringify(mrl).indexOf('"value":1') < 0, 'Team Lead monthly report: no amounts');
+  check((await call(db, 9, 'monthly_report', {})).completed.every(x => x.designer === 'Smith K'), 'designer sees only own projects');
+  check(await fails_(call(db, 3, 'monthly_report', {})), 'sales has no monthly project report');
+  const os = await call(db, 1, 'owner_stats', {});
+  check(os.projects && os.money && os.leads && typeof os.leads.not_called === 'number' && os.reporting.checkins_due >= 0, 'founder statistics');
+  check(await fails_(call(db, 4, 'owner_stats', {}), /Owner/) && await fails_(call(db, 13, 'owner_stats', {}), /Owner/), 'only the founder gets company statistics');
+  // HR: attendance, leave (excuses check-ins), salary, payroll, cash book
+  const T0 = istDay();
+  await call(db, 13, 'hr_attendance_set', { p_person: uid(7), p_day: T0, p_status: 'present', p_in: '09:55', p_out: '18:30' });
+  const att = await call(db, 13, 'hr_attendance', { p_day: T0 });
+  check(att.people.some(p => p.name === 'Velu' && p.status === 'present' && p.late === true), 'HR marks attendance; 9:55 shows late');
+  check(!att.people.some(p => p.role === 'owner'), 'the founder is not in the attendance list');
+  check(await fails_(call(db, 13, 'hr_attendance_set', { p_person: uid(7), p_day: T0, p_status: 'present', p_in: '18:00', p_out: '09:00' }), /before in time/), 'out before in is refused');
+  const lid = await call(db, 13, 'hr_leave_add', { p_person: uid(8), p_from: T0, p_to: addDays(T0, 1), p_kind: 'sick' });
+  check((await one(db, `select count(*)::int n from arena_days_off where person = $1 and note = 'Leave'`, [uid(8)])).n === 2, 'leave marks the days off (check-ins excused)');
+  await call(db, 13, 'hr_pay_set', { p_person: uid(7), p_salary: 30000 });
+  await call(db, 13, 'hr_attendance_set', { p_person: uid(7), p_day: addDays(T0, -1), p_status: 'absent' });
+  const pr = await call(db, 13, 'hr_payroll', {});
+  const vp = pr.rows.find(r => r.name === 'Velu');
+  check(vp && vp.base === 30000 && vp.deduction > 0 && vp.net === vp.base - vp.deduction, `payroll from attendance (absent day deducted): ${vp && vp.net}`);
+  await call(db, 13, 'hr_payroll_set', { p_id: vp.id, p_adjustment: 500, p_note: 'Bonus' });
+  await call(db, 13, 'hr_payroll_pay', { p_id: vp.id, p_mode: 'bank' });
+  check(await fails_(call(db, 13, 'hr_payroll_set', { p_id: vp.id, p_adjustment: 1 }), /draft/), 'a paid payslip cannot be changed');
+  const cid = await call(db, 13, 'hr_cash_add', { p_day: T0, p_direction: 'out', p_category: 'Tea & snacks', p_amount: 250, p_mode: 'cash' });
+  await call(db, 13, 'hr_cash_add', { p_day: T0, p_direction: 'in', p_category: 'Petty cash top-up', p_amount: 2000 });
+  await call(db, 13, 'hr_cash_remove', { p_id: cid, p_reason: 'Typed twice' });
+  const cb = await call(db, 13, 'hr_cash_list', {});
+  check(cb.items.some(i => i.category === 'Salary' && i.amount === vp.net + 500) && cb.cash_in === 2000 && cb.cash_out === vp.net + 500, 'salary payment goes to the cash book; removed entries do not count');
+  check(await fails_(call(db, 2, 'hr_cash_list', {}), /HR or the Owner/) && await fails_(call(db, 7, 'hr_payroll', {}), /HR or the Owner/), 'Client Manager and designers cannot open HR money');
+  check(await fails_(asUser(db, uid(13), tx => tx.query('select * from payments'))).valueOf() || (await asUser(db, uid(13), tx => tx.query('select * from payments'))).rows.length === 0, 'HR does not see client payments');
+  check((await call(db, 1, 'hr_cash_list', {})).cash_in === 2000, 'the Owner sees the cash book');
 
   // rule change applies from now on only
   await call(db, 1, 'arena_rule_set', { p_key: 'payment_entered', p_xp: 40, p_active: true });
