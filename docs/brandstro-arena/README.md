@@ -86,7 +86,7 @@ Levels: lifetime XP, anchors Lv1 0 · Lv5 500 · Lv10 1,500 · Lv15 3,000 · Lv2
 `arena_me()`, `arena_board(p_week)`, `arena_review_queue()`, `arena_review(p_id, p_accept, p_note)`, `arena_set_me(p_public, p_alias)`, `arena_appeal(p_week, p_message)`.
 Owner: `arena_admin()`, `arena_settings_set(p jsonb)`, `arena_rule_set(p_key, p_xp, p_active)`, `arena_player_set(p_person, p_excluded)`, `arena_day_off_set(...)` (owner or HR), `arena_appeal_answer(...)`, `arena_xp_reverse(p_id, p_reason)`, `arena_reconcile()`. Every owner change is written to `arena_audit`.
 
-## Celebrations and motion (added 3 Dec 2026, local only until deployed)
+## Celebrations and motion (live since 3 Dec 2026, about 8:20 PM IST)
 
 | Effect | When | Who sees it |
 |---|---|---|
