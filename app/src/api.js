@@ -43,12 +43,19 @@ export async function loadAll(role) {
     work ? get(c.from('project_log').select('*').eq('type', 'BRIEF').order('at', { ascending: false }).limit(60)) : [],
     work ? get(c.from('discovery').select('*').limit(3000)) : []
   ]);
+  let leadCount = null;   // how many leads existed at load time; the app compares against this to spot new ones
   const [totals, payments, leads] = await Promise.all([
     money ? get(c.from('project_money').select('*').limit(5000)) : [],
     money ? get(c.from('payments').select('project_id,amount,at,kind').limit(20000)) : [],
-    leadsOk ? get(c.from('leads').select('*').order('received_at', { ascending: false }).limit(1500)) : []
+    leadsOk ? (async () => { const r = await c.from('leads').select('*', { count: 'exact' }).order('received_at', { ascending: false }).limit(1500); leadCount = r.count ?? null; return unwrap(r); })() : []
   ]);
-  return { stages, profiles, projects, feedback, totals, payments, leads, reports: reports.map(r => ({ ...r, day: String(r.day).slice(0, 10) })), briefs, discovery };
+  return { stages, profiles, projects, feedback, totals, payments, leads, leadCount, reports: reports.map(r => ({ ...r, day: String(r.day).slice(0, 10) })), briefs, discovery };
+}
+// Cheap check (no rows, just the number) used every minute to notice new leads.
+export async function leadCount() {
+  const { count, error } = await client().from('leads').select('id', { count: 'exact', head: true });
+  if (error) throw new Error(friendly(error.message));
+  return count;
 }
 export async function loadProjectDetail(id, money) {
   const c = client();

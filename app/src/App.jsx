@@ -80,6 +80,24 @@ export default function App() {
     const f = () => { if (document.visibilityState === 'visible') reload(); };
     document.addEventListener('visibilitychange', f); return () => document.removeEventListener('visibilitychange', f);
   }, [reload]);
+  // new leads (ManyChat sheet -> Supabase every 5 min): check the lead count every minute and refresh when it grows
+  const dataRef = useRef(null), loadingRef = useRef(false);
+  dataRef.current = data; loadingRef.current = loading;
+  useEffect(() => {
+    if (!['owner', 'crm', 'sales'].includes(role)) return;
+    let busy = false;
+    const check = async () => {
+      const base = dataRef.current && dataRef.current.leadCount;
+      if (busy || loadingRef.current || base == null || document.visibilityState !== 'visible') return;
+      busy = true;
+      try {
+        const n = await api.leadCount();
+        if (n > base && dataRef.current && dataRef.current.leadCount === base) { const k = n - base; say(k === 1 ? 'New lead received' : `${k} new leads received`); await reload(); }
+      } catch (e) { /* offline or session ended: the next normal refresh shows it */ } finally { busy = false; }
+    };
+    const t = setInterval(check, 60000);
+    return () => clearInterval(t);
+  }, [role, reload, say]);
 
   // run an action, show a message, refresh
   const act = useCallback(async (fn, okMsg) => {

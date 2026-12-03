@@ -102,7 +102,11 @@ http.createServer(async (req, res) => {
       if (meta.proretset) return send(res, 200, rows.rows);
       return meta.t === 'void' ? send(res, 204) : send(res, 200, rows.rows[0].r);
     }
-    if (url.pathname.startsWith('/rest/v1/') && req.method === 'GET') {
+    if (url.pathname === '/__test/lead') {   // test hook: a new ManyChat lead arrives
+      await db.query(`insert into leads(ext_key,name,phone,service) values ($1,$2,'9876500099','Logo')`, ['t' + Date.now(), json.name || 'Test Lead']);
+      return send(res, 200, 1);
+    }
+    if (url.pathname.startsWith('/rest/v1/') && (req.method === 'GET' || req.method === 'HEAD')) {
       const table = url.pathname.split('/').pop();
       if (!TABLES.has(table)) return send(res, 404, { message: 'no such table' });
       const sel = url.searchParams.get('select') || '*';
@@ -114,6 +118,11 @@ http.createServer(async (req, res) => {
       const lim = url.searchParams.get('limit') ? ` limit ${parseInt(url.searchParams.get('limit'), 10)}` : '';
       const q = `select ${cols} from ${table}${where.length ? ' where ' + where.join(' and ') : ''}${order}${lim}`;
       const r = await asUser(uid, tx => tx.query(q));
+      if (/count=exact/.test(req.headers.prefer || '')) {   // like PostgREST: total in Content-Range
+        const total = (await asUser(uid, tx => tx.query(`select count(*)::int n from ${table}${where.length ? ' where ' + where.join(' and ') : ''}`))).rows[0].n;
+        res.writeHead(200, { ...cors, 'Access-Control-Expose-Headers': 'Content-Range', 'Content-Type': 'application/json', 'Content-Range': `0-${Math.max(r.rows.length - 1, 0)}/${total}` });
+        return res.end(req.method === 'HEAD' ? '' : JSON.stringify(r.rows));
+      }
       return send(res, 200, r.rows);
     }
     send(res, 404, { message: 'not found: ' + url.pathname });
