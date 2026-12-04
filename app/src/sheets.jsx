@@ -5,6 +5,7 @@ import * as L from './logic.js';
 import { Field } from './ui.jsx';
 import { AssignForm, WORK_STATUS, isActive } from './team.jsx';
 import { ChecklistBox } from './crm.jsx';
+import { SheetHistory } from './checks.jsx';
 import { ProjectOpsBox, ProjectFlags, DeadlineForm, UrgentForm, DeleteForm, RndForm } from './ops.jsx';
 
 const fmtAt = iso => { const d = new Date(new Date(iso).getTime() + 19800000); return `${L.fmtDay(L.daysToYmd(Math.floor(d.getTime() / L.DAY_MS)))}, ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`; };
@@ -62,6 +63,7 @@ export function ProjectSheet({ id, projects, data, role, money, act, today, onCl
       {canEdit && p.phone && <div className="inforow"><span>Phone</span><span>{L.fmtPhone(p.phone) || p.phone}</span></div>}
       {p.drive_link && <div className="inforow"><span>Final files</span><a className="ig" href={p.drive_link} target="_blank" rel="noreferrer">Open Drive folder</a></div>}
       {p.notes && <div className="note">{p.notes}</div>}
+      <SheetHistory projectId={p.id} />
       {isActive(p) && !p.meeting_at && <div className="warnbox">Discovery call pending. After the call, the Client Manager taps "Discovery call done" (or confirms the brief) and the project goes to the creative team.</div>}
       {(() => { const dr = (data.discovery || []).find(x => x.project_id === id); return <>
         {canEdit && <button className="btn upd" style={{ width: '100%', margin: '8px 0 4px' }} onClick={() => { onClose(); openDiscovery(id); }}>{!dr ? 'Start discovery call' : dr.status === 'confirmed' ? 'Open confirmed brief' : 'Open discovery call'}</button>}

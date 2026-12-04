@@ -182,3 +182,8 @@ export const publishQuestions = (sections, note) => rpc('discovery_template_publ
 export const hrAccounts = (from, to) => rpc('hr_accounts', { p_from: from || null, p_to: to || null });
 export const hrRemind = (title, body, due) => rpc('hr_remind', { p_title: title, p_body: body || '', p_due: due || null });
 export const toCollect = () => rpc('to_collect', {});
+// old-sheet import: "please confirm" checks and history
+export const dataChecks = () => rpc('data_checks_mine', {});
+export const dataCheckAnswer = (id, choice, note) => rpc('data_check_answer', { p_id: id, p_choice: choice, p_note: note || '' });
+export const dataChecksOverview = () => rpc('data_checks_overview', {});
+export const sheetHistory = (person, project) => rpc('sheet_history', { p_person: person || null, p_project: project || null });

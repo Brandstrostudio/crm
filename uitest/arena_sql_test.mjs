@@ -481,5 +481,56 @@ const both = async (db, n, days) => { for (const d of days) { await checkin(db, 
   console.log('part C done');
 }
 
+// ---------------------------------------------------------------- part D: old-sheet import, "please confirm" checks, cash book balance
+{
+  const db = await freshDb();
+  await seedPeople(db);
+  const T = istDay();
+  const p1 = await project(db, { start: addDays(T, -20), total: 20000, paid: 12000 });
+  const p2 = await project(db, { start: addDays(T, -20), total: 10000 });
+  await db.query(`insert into payments(project_id, amount, kind, note, who) values ($1, 12000, 'payment', 'typed twice', $2)`, [p1, uid(2)]);
+  const dup = (await one(db, 'select id from payments where project_id = $1 and who is not null', [p1])).id;
+  const mk = (key, role, pid, choices, rec) => db.query(`insert into data_checks(key, batch, role, project_id, title, choices, recommended) values ($1, 'b1', $2, $3, $4, $5::jsonb, $6)`, [key, role, pid, 'Check ' + key, JSON.stringify(choices), rec]);
+  await mk('dup', 'crm', p1, [{ key: 'remove', label: 'Remove', actions: [{ op: 'remove_payment', payment: String(dup) }] }, { key: 'keep', label: 'Keep' }], 'remove');
+  await mk('pay', 'crm', p2, [{ key: 'add', label: 'Add', actions: [{ op: 'add_payment', project: p2, amount: 3000, kind: 'advance', at: '2026-11-26T12:00:00+05:30' }, { op: 'set_total', project: p2, total: 9000 }, { op: 'set_stage', project: p2, stage: 'payment' }] }], 'add');
+  await mk('del', 'crm', p2, [{ key: 'del', label: 'Delete', actions: [{ op: 'delete_project', project: p2, reason: 'Duplicate of another project' }] }], 'del');
+  await mk('sal', 'hr', null, [{ key: 'm', label: 'Save', actions: [{ op: 'set_salary', person: uid(7), amount: 12000 }] }], 'm');
+  await db.query("select data_checks_notify('b1')");
+  check(Number((await one(db, "select count(*) n from notifications where kind = 'check'")).n) === 2, 'one alert each for the Client Manager and HR');
+  const m2 = await call(db, 2, 'data_checks_mine', {});
+  check(m2.total === 3 && m2.open.length === 3 && m2.open.every(c => c.choices.every(x => !('actions' in x))), 'Client Manager sees own 3 checks, without the internal actions');
+  check((await call(db, 1, 'data_checks_mine', {})).total === 4 && (await call(db, 13, 'data_checks_mine', {})).total === 1 && (await call(db, 7, 'data_checks_mine', {})).total === 0, 'Founder sees all, HR own, designers none');
+  check(await fails_(call(db, 13, 'data_check_answer', { p_id: m2.open[0].id, p_choice: 'remove' }), /someone else/), 'HR cannot answer the Client Manager checks');
+  check(await fails_(call(db, 2, 'data_check_answer', { p_id: m2.open[0].id, p_choice: 'nope' }), /Pick one/), 'an unknown answer is refused');
+  const idOf = k => one(db, 'select id from data_checks where key = $1', [k]).then(r => r.id);
+  await call(db, 2, 'data_check_answer', { p_id: await idOf('dup'), p_choice: 'remove', p_note: 'typed twice' });
+  check(Number((await one(db, 'select sum(amount) s from payments where project_id = $1', [p1])).s) === 12000, 'duplicate payment removed');
+  check(await fails_(call(db, 2, 'data_check_answer', { p_id: await idOf('dup'), p_choice: 'keep' }), /Already answered/), 'a check cannot be answered twice');
+  await call(db, 2, 'data_check_answer', { p_id: await idOf('pay'), p_choice: 'add' });
+  const pr2 = await one(db, 'select p.stage, m.total, (select sum(amount) from payments where project_id = p.id) paid, (select count(*) from payments where project_id = p.id and who is null) nowho from projects p join project_money m on m.project_id = p.id where p.id = $1', [p2]);
+  check(pr2.stage === 'payment' && Number(pr2.total) === 9000 && Number(pr2.paid) === 3000 && Number(pr2.nowho) === 1, 'confirmed answer adds the payment, fixes the value and the stage');
+  check(Number((await one(db, "select count(*) n from arena_xp where person = $1 and kind = 'award'", [uid(2)])).n) === 0, 'confirming old data earns no Arena points');
+  await call(db, 2, 'data_check_answer', { p_id: await idOf('del'), p_choice: 'del' });
+  check((await one(db, 'select archived_at from projects where id = $1', [p2])).archived_at === null && Number((await one(db, "select count(*) n from delete_requests where project_id = $1 and status = 'pending'", [p2])).n) === 1, 'Client Manager delete answer only asks the Founder');
+  await call(db, 13, 'data_check_answer', { p_id: await idOf('sal'), p_choice: 'm' });
+  check(Number((await one(db, 'select monthly_salary s from staff_pay where person = $1', [uid(7)])).s) === 12000, 'HR confirms a salary');
+  const ov = await call(db, 1, 'data_checks_overview', {});
+  check(ov.by_role.crm.done === 3 && ov.by_role.hr.done === 1 && ov.answered.length === 4 && ov.answered.some(a => a.answer_note === 'typed twice'), 'Founder overview: progress and answers with notes');
+  check(await fails_(call(db, 2, 'data_checks_overview', {})) && await fails_(call(db, 2, 'data_check_do', { a: {}, c: null })), 'overview is Founder only; the action runner cannot be called');
+  // cash book: client receipts are not counted twice; account balance
+  await db.query(`insert into cashbook(day, direction, category, amount, mode, note, src) values ($1, 'in', 'Client payment', 5000, 'bank', 'x', 's1'), ($1, 'in', 'Owner transfer', 2000, 'bank', 'x', 's2'), ($1, 'out', 'Rent', 1500, 'bank', 'x', 's3')`, [T]);
+  const a = await call(db, 13, 'hr_accounts', { p_from: T, p_to: T });
+  check(Number(a.other_income) === 2000 && Number(a.expenses) === 1500 && Number(a.account_balance) === 5500, 'accounts: client receipts not other income; office account balance');
+  const c = await call(db, 13, 'hr_cash_list', { p_month: T });
+  check(Number(c.balance) === 5500 && Number(c.cash_in) === 7000 && c.items.some(i => i.by === 'old sheet'), 'cash book: balance at month end, imported lines marked');
+  check(Number((await call(db, 1, 'owner_stats', { p_from: T, p_to: T })).money.other_income) === 2000, 'founder statistics: client receipts not counted twice');
+  // history from the old sheets
+  await db.query(`insert into sheet_archive(kind, person, person_name, month, day, project_id, data, src) values ('work', $1, 'Velu', $2, $3, $4, '{"task":"Logo"}', 'w1'), ('brief_form', null, 'Client', $2, $3, $4, '{"form":"f","answers":[]}', 'f1')`, [uid(7), T.slice(0, 7) + '-01', T, p1]);
+  check((await call(db, 7, 'sheet_history', {})).length === 1 && await fails_(call(db, 8, 'sheet_history', { p_person: uid(7) })), 'a designer sees own old work reports, not another person\'s');
+  check((await call(db, 2, 'sheet_history', { p_project: p1 })).length === 2 && (await call(db, 1, 'sheet_history', { p_person: uid(7) })).length === 1, 'project page shows old work + brief form; Founder sees a person\'s history');
+  check(await fails_(asUser(db, uid(2), tx => tx.query('select * from data_checks'))) && await fails_(asUser(db, uid(2), tx => tx.query('select * from sheet_archive'))), 'the tables cannot be read directly');
+  console.log('part D done');
+}
+
 console.log(`${passed} checks passed, ${fails.length} failed`);
 if (fails.length) process.exit(1);

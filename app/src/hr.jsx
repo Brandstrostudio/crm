@@ -8,8 +8,9 @@ import { Icon, Field } from './ui.jsx';
 import { MonthPicker, monthLabel } from './monthly.jsx';
 
 const STATUS = [['present', 'Present'], ['absent', 'Absent'], ['half_day', 'Half day'], ['leave', 'Leave'], ['wfh', 'Work from home'], ['holiday', 'Holiday']];
-const CATS_OUT = ['Rent', 'Electricity', 'Internet', 'Tea & snacks', 'Travel', 'Stationery', 'Software', 'Ads', 'Printing', 'Salary', 'Repairs', 'Other'];
-const CATS_IN = ['Petty cash top-up', 'Owner transfer', 'Refund received', 'Other'];
+const CATS_OUT = ['Office expense', 'Tea & snacks', 'Rent', 'Electricity', 'Internet & recharge', 'Stationery', 'Equipment', 'Software', 'Ads', 'Printing', 'Travel', 'Salary', 'Rewards & celebration', 'EMI', 'Loan & debt', 'Refund', 'Personal (Founder)', 'Repairs', 'Other'];
+// 'Client payment' = a client's money reaching the account (the Client Manager also enters it on the project; it is counted once)
+const CATS_IN = ['Client payment', 'Owner transfer', 'Petty cash top-up', 'Refund received', 'Other'];
 const hm = t => (t ? String(t).slice(0, 5) : '');
 
 export function HrView({ act, today }) {
@@ -104,7 +105,7 @@ function Cash({ act, today }) {
   const first = today.slice(0, 8) + '01';
   const [month, setMonth] = useState(first);
   const [c, load, err] = useLoad(() => api.hrCash(month), [month]);
-  const [f, setF] = useState({ day: today, dir: 'out', cat: 'Tea & snacks', amount: '', mode: 'cash', note: '' });
+  const [f, setF] = useState({ day: today, dir: 'out', cat: 'Office expense', amount: '', mode: 'cash', note: '' });
   const cats = f.dir === 'out' ? CATS_OUT : CATS_IN;
   const add = async () => { if (await act(() => api.hrCashAdd(f.day, f.dir, f.cat, f.amount, f.mode, f.note), 'Saved in the cash book')) { setF({ ...f, amount: '', note: '' }); load(); } };
   return (<>
@@ -127,6 +128,7 @@ function Cash({ act, today }) {
         <div className="tile wk-tile"><div className="ic"><Icon n="plus" /></div><b>{L.inr(c.cash_in)}</b><span>Cash in · {monthLabel(month)}</span></div>
         <div className="tile wk-tile urgent"><div className="ic"><Icon n="rupee" /></div><b>{L.inr(c.cash_out)}</b><span>Cash out</span></div>
         <div className="tile wk-tile"><div className="ic"><Icon n="list" /></div><b>{L.inr(c.cash_in - c.cash_out)}</b><span>Difference</span></div>
+        {c.balance !== undefined && <div className="tile wk-tile"><div className="ic"><Icon n="rupee" /></div><b>{L.inr(c.balance)}</b><span>In the account at month end (start {L.inr(c.opening)})</span></div>}
       </div>
       {Object.keys(c.by_category).length > 0 && <div className="fine">{Object.entries(c.by_category).map(([k, v]) => `${k} ${L.inr(v)}`).join(' · ')}</div>}
       <div className="box">
@@ -219,6 +221,7 @@ function Accounts({ today }) {
         <div className="tile wk-tile urgent"><div className="ic"><Icon n="out" /></div><b>{L.inr(a.expenses)}</b><span>Expenses (salaries {L.inr(a.salaries)})</span></div>
         <div className={'tile wk-tile' + (net < 0 ? ' urgent' : '')}><div className="ic"><Icon n="list" /></div><b>{L.inr(net)}</b><span>Money left (in − out)</span></div>
         <div className="tile wk-tile"><div className="ic"><Icon n="clock" /></div><b>{L.inr(recvTotal)}</b><span>Still to collect from clients</span></div>
+        {a.account_balance !== undefined && <div className="tile wk-tile"><div className="ic"><Icon n="list" /></div><b>{L.inr(a.account_balance)}</b><span>In the office account on {L.fmtDay(a.to)}</span></div>}
       </div>
       {Object.keys(a.expense_by_category).length > 0 && <div className="fine">Expenses: {Object.entries(a.expense_by_category).sort((x, y) => y[1] - x[1]).map(([k, v]) => `${k} ${L.inr(v)}`).join(' · ')}</div>}
       <div className="ar-seg hr-seg">{[['recv', `To collect (${a.receivables.length})`], ['paid', `Payments received (${a.payments.length})`]].map(([k, l]) => <button key={k} className={show === k ? 'on' : ''} onClick={() => setShow(k)}>{l}</button>)}</div>
@@ -226,7 +229,7 @@ function Accounts({ today }) {
         {show === 'recv' && (!a.receivables.length ? <div className="fine">Nothing to collect.</div> : a.receivables.map(r => <div className="att" key={r.code}><div><b>{r.client}</b><small className="dim">{r.code} · {r.stage} · paid {L.inr(r.paid)} of {L.inr(r.total)}</small></div><b className="ar-neg">{L.inr(r.balance)}</b></div>))}
         {show === 'paid' && (!a.payments.length ? <div className="fine">No client payments in these dates.</div> : a.payments.map((y, i) => <div className="att" key={i}><div><b>{y.client}</b><small className="dim">{y.code} · {y.kind} · {L.fmtDay(String(y.at).slice(0, 10))}</small></div><b className={y.kind === 'refund' ? 'ar-neg' : 'ar-pos'}>{L.inr(y.amount)}</b></div>))}
       </div>
-      <div className="fine">Client payments come from what the Client Manager enters on each project. Other cash in and expenses come from the cash book.</div>
+      <div className="fine">Client payments come from what the Client Manager enters on each project. Other cash in and expenses come from the cash book (client payments written in the cash book are not counted twice).</div>
     </>}
   </>);
 }

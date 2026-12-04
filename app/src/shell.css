@@ -161,3 +161,16 @@ b.due{color:#b42318}
 tr.mo-cur td{background:#f3f1fd;font-weight:700}
 .mo-tc{width:100%;border:0;background:none;text-align:left;cursor:pointer;color:var(--ink);font:inherit}.mo-tc:hover{background:#f8f7fd}.mo-tc small{display:block}
 .mo-kpi.due-k b{color:var(--red)}
+
+/* upgrade 4: "please confirm" checks from the old sheets */
+.chk-sum{padding:12px 14px}.chk-bar{height:8px;border-radius:8px;background:#eceaf6;overflow:hidden;margin-bottom:8px}.chk-bar i{display:block;height:100%;background:var(--acc,#6c4cf1);border-radius:8px}
+.chk{display:flex;flex-direction:column;gap:8px}.chk-top{display:flex;justify-content:space-between;gap:10px;align-items:baseline}.chk-top b{font-size:15px;overflow-wrap:anywhere}
+.chk-for{color:var(--mut);font-weight:700;font-size:11.5px;text-transform:uppercase;letter-spacing:.04em}
+.chk-facts{width:100%;border-collapse:collapse;font-size:13px}.chk-facts th{text-align:left;font-size:11.5px;color:var(--mut);font-weight:700;padding:4px 6px}.chk-facts td{padding:6px;border-top:1px solid #f0eff8;vertical-align:top;overflow-wrap:anywhere}.chk-facts td:first-child{font-weight:600;width:34%}
+.chk-choices{display:flex;flex-direction:column;gap:6px}.chk-choice{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1.5px solid #e6e3f3;border-radius:14px;cursor:pointer;font-size:14px}
+.chk-choice.on{border-color:var(--acc,#6c4cf1);background:#f6f3ff}.chk-choice input{margin-top:3px}.chk-choice small{display:block;color:var(--mut);font-size:12px}
+.chk-sug{font-style:normal;font-size:11px;font-weight:700;color:#127a3e;background:#e3f6ea;border-radius:8px;padding:1px 7px;margin-left:8px}
+.chk-hist summary{cursor:pointer;font-weight:700;padding:4px 0}.chk-qa{padding:6px 0;border-bottom:1px solid #f0eff8}.chk-qa small{color:var(--mut);display:block;font-size:12px}
+.chk,.chk-sum{text-align:left;align-items:stretch}.chk .chk-choice{width:100%;box-sizing:border-box;text-align:left}
+.chk input[type=text]{width:100%;box-sizing:border-box;height:auto;border-radius:12px}.chk .btn{width:100%}
+.chk-hist{text-align:left}

@@ -5,6 +5,7 @@ import * as api from './api.js';
 import * as L from './logic.js';
 import { Icon, Field } from './ui.jsx';
 import { sectionsOf, latestVersion } from './discovery.js';
+import { DataChecks, ImportOverview } from './checks.jsx';
 
 const isActiveP = p => !['done', 'off'].includes(p.st.state);
 const ls = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } return null; };
@@ -324,6 +325,8 @@ export function TrackBox({ data, act }) {
 export function OpsToday({ role, profile, projects, data, act, setSheet, today }) {
   const risk = ['owner', 'crm', 'head', 'lead'].includes(role);
   return (<>
+    {['owner', 'crm', 'head', 'hr'].includes(role) && <DataChecks role={role} act={act} setSheet={setSheet} />}
+    {role === 'owner' && <ImportOverview />}
     {role === 'owner' && <DeleteQueue role="owner" act={act} setSheet={setSheet} />}
     <MyRndTasks data={data} profile={profile} projects={projects} act={act} />
     {['head', 'lead', 'owner'].includes(role) && <RndReviewQueue data={data} projects={projects} act={act} profile={profile} role={role} />}

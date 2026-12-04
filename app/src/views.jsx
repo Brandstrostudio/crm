@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { PersonHistory } from './checks.jsx';
 import * as api from './api.js';
 import * as L from './logic.js';
 import { Icon, Field } from './ui.jsx';
@@ -156,6 +157,7 @@ export function TeamView({ data, act, say, reload, profile }) {
       </div>
       <div className="fine">Switching someone off blocks their login at once. Their history stays.</div>
       <TrackBox data={data} act={act} />
+      <PersonHistory data={data} />
     </div>
   );
 }
